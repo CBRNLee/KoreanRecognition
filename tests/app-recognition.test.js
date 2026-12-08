@@ -152,3 +152,22 @@ test("a visibility change during iPad startup does not cancel the pending microp
   assert.equal(t.runs[0].stopped, undefined);
   t.elements.get("clearButton").click();
 });
+
+test("iPad sentence play joins two listening rounds into one history entry", () => {
+  const t = app();
+  t.modes[1].click();
+  t.elements.get("recordButton").click();
+  const first = t.runs[0];
+  assert.equal(first.continuous, false);
+  first.onstart();
+  first.onresult({ results: [result("저는 토끼가 좋아요")] });
+  first.onend();
+  const second = t.runs[1];
+  second.onstart();
+  second.onresult({ results: [result("바나나도 좋아요")] });
+  t.elements.get("recordButton").click();
+  second.onend();
+  assert.equal(t.history().length, 1);
+  assert.equal(t.history()[0].text, "저는 토끼가 좋아요 바나나도 좋아요");
+  assert.equal(t.elements.get("transcriptOutput").textContent, "저는 토끼가 좋아요 바나나도 좋아요");
+});

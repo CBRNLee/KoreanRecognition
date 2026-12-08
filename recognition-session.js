@@ -1,18 +1,29 @@
-// Keep one recognition request per tap; Safari may require a fresh user gesture to start again.
-// The request keeps listening through short pauses and ends on its own after a longer silence.
+// One tap on "말 시작" is one listening session that ends by itself after a pause.
+// Desktop and Android: a single continuous request.
+// iPad/iPhone Safari returns no text at all in continuous mode, so there the session chains
+// one-shot requests: each one ends at a pause, and the next starts at once while the child
+// may still be talking. The text of every round is kept and joined.
 class KoreanRecognitionSession {
-  constructor({ Recognition, isIOS = false, silenceMs = 2000, idleMs = 10000, onState, onPreview, onFinish }) {
+  constructor({
+    Recognition, isIOS = false, silenceMs = 2000, idleMs = 10000, chainAfterSpeech = true,
+    onState, onPreview, onFinish
+  }) {
     this.Recognition = Recognition;
     this.isIOS = isIOS;
     this.silenceMs = silenceMs;
     this.idleMs = idleMs;
+    this.chainAfterSpeech = chainAfterSpeech;
     this.onState = onState;
     this.onPreview = onPreview;
     this.onFinish = onFinish;
     this.results = [];
+    this.committed = [];
+    this.runs = 0;
     this.active = null;
+    this.activeStarted = false;
     this.ending = false;
     this.finished = false;
+    this.noSpeech = false;
     this.timers = new Map();
   }
 
@@ -30,31 +41,38 @@ class KoreanRecognitionSession {
   startRun() {
     if (this.finished || this.ending) return;
     let recognition;
+    this.runs += 1;
     try {
       recognition = new this.Recognition();
       recognition.lang = "ko-KR";
-      // One-shot mode ends at the first short pause (or before a child starts talking).
-      recognition.continuous = true;
+      recognition.continuous = !this.isIOS;
       recognition.interimResults = true;
       recognition.maxAlternatives = this.isIOS ? 1 : 3;
       this.active = recognition;
+      this.activeStarted = false;
       this.results = [];
       this.timer("startup", 30000, () => this.finish("start-timeout"));
 
       recognition.onstart = () => {
         if (this.finished || recognition !== this.active) return;
+        this.activeStarted = true;
         clearTimeout(this.timers.get("startup"));
         if (this.ending) {
           recognition.stop();
           return;
         }
         this.onState("listening");
-        // Nobody spoke at all: release the microphone instead of waiting for the 60 s limit.
-        this.timer("idle", this.idleMs, () => this.finish(this.text() ? "" : "no-speech"));
+        if (!this.timers.has("idle") && !this.text()) {
+          // Nobody spoke at all: stop politely (late results still count) instead of hanging.
+          this.timer("idle", this.idleMs, () => {
+            this.noSpeech = true;
+            this.stop();
+          });
+        }
       };
       recognition.onresult = (event) => {
         if (this.finished || recognition !== this.active) return;
-        // The result list is cumulative within a run; replace the snapshot, not just resultIndex.
+        // The result list is cumulative within a request; replace the snapshot, not just resultIndex.
         this.results = Array.from(event.results, (result) => ({
           final: result.isFinal,
           choices: Array.from(result, (choice) => this.normalize(choice.transcript)).filter(Boolean)
@@ -71,7 +89,13 @@ class KoreanRecognitionSession {
         if (this.finished || recognition !== this.active) return;
         if (this.ending && event.error === "aborted") {
           this.finish();
+        } else if (this.isIOS && !this.ending && ["no-speech", "aborted"].includes(event.error)) {
+          // A quiet iPad round: treat like a normal end and keep listening.
+          this.endRun(recognition);
         } else if (event.error === "no-speech" && this.text()) {
+          this.finish();
+        } else if (this.runs > 1 && this.text()) {
+          // A later round failed; keep what was already heard instead of showing an error.
           this.finish();
         } else {
           this.finish(event.error);
@@ -79,15 +103,33 @@ class KoreanRecognitionSession {
       };
       recognition.onend = () => {
         if (this.finished || recognition !== this.active) return;
-        this.active = null;
-        clearTimeout(this.timers.get("startup"));
-        this.finish();
+        this.endRun(recognition);
       };
       recognition.start();
     } catch (error) {
+      if (this.runs > 1) {
+        this.finish(this.text() ? "" : "no-speech");
+        return;
+      }
       const code = error.name === "NotAllowedError" ? "not-allowed" : "start-failed";
       this.finish(code);
     }
+  }
+
+  endRun(recognition) {
+    recognition.onstart = recognition.onresult = recognition.onerror = recognition.onend = null;
+    this.active = null;
+    clearTimeout(this.timers.get("startup"));
+    const keepListening = this.isIOS && !this.ending &&
+      (!this.text() || this.chainAfterSpeech);
+    if (!keepListening) {
+      this.finish();
+      return;
+    }
+    const heard = this.runText();
+    if (heard) this.committed.push(heard);
+    this.results = [];
+    this.startRun();
   }
 
   normalize(text) {
@@ -98,8 +140,8 @@ class KoreanRecognitionSession {
     return this.results.filter((result) => result.choices.length);
   }
 
-  text() {
-    // Safari in continuous mode can repeat the growing sentence as separate results
+  runText() {
+    // Safari can repeat the growing sentence as separate results
     // ("오늘은", "오늘은 비가", ...). Keep only the longest version of such a chain.
     const squash = (value) => value.replace(/\s/g, "");
     const parts = [];
@@ -112,7 +154,12 @@ class KoreanRecognitionSession {
     return this.normalize(parts.join(" "));
   }
 
+  text() {
+    return this.normalize([...this.committed, this.runText()].join(" "));
+  }
+
   alternatives() {
+    if (this.committed.length) return [];
     const segments = this.segments();
     const best = this.text();
     const alternatives = [];
@@ -136,15 +183,18 @@ class KoreanRecognitionSession {
     }
     if (this.ending) return;
     this.ending = true;
-    this.discarded = discard;
     for (const timer of this.timers.values()) clearTimeout(timer);
-    if (!this.active) {
+    if (!this.active || (this.runs > 1 && !this.activeStarted)) {
+      // Between iPad rounds nothing is listening, so there is nothing left to wait for.
       this.finish();
       return;
     }
     this.onState("finishing");
     // Wait for Safari's last result after stop(), but never leave the button stuck.
-    this.timer("stop", this.isIOS ? 8000 : 3000, () => this.finish());
+    // An iPad round that has heard nothing yet (or a stop because nobody spoke) only gets a short wait.
+    const quietRound = !this.results.length && (this.noSpeech || this.committed.length > 0);
+    const wait = !this.isIOS ? 3000 : quietRound ? 1500 : 8000;
+    this.timer("stop", wait, () => this.finish());
     try {
       this.active.stop();
     } catch (error) {
@@ -162,8 +212,10 @@ class KoreanRecognitionSession {
       active.onstart = active.onresult = active.onerror = active.onend = active.onspeechstart = null;
       try { active.abort(); } catch (error) { /* The engine may already have ended. */ }
     }
+    const text = this.discarded ? "" : this.text();
+    if (!error && this.noSpeech && !text && !this.discarded) error = "no-speech";
     this.onFinish({
-      text: this.discarded ? "" : this.text(),
+      text,
       alternatives: this.discarded ? [] : this.alternatives(),
       provisional: this.segments().some((segment) => !segment.final),
       error,

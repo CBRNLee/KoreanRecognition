@@ -6,7 +6,7 @@ const path = require("node:path");
 
 const source = fs.readFileSync(path.join(__dirname, "../recognition-session.js"), "utf8");
 
-function setup(mode = "sentence", startError = null, isIOS = false) {
+function setup(mode = "sentence", startError = null, isIOS = false, options = {}) {
   const runs = [];
   const timers = new Map();
   let now = 0;
@@ -29,7 +29,7 @@ function setup(mode = "sentence", startError = null, isIOS = false) {
   const previews = [];
   const finished = [];
   const session = new context.KoreanRecognitionSession({
-    Recognition, mode, isIOS,
+    Recognition, mode, isIOS, ...options,
     onState: (state) => states.push(state),
     onPreview: (text) => previews.push(text),
     onFinish: (result) => finished.push(JSON.parse(JSON.stringify(result)))
@@ -77,17 +77,77 @@ test("cumulative results preserve the beginning and do not duplicate revised int
   assert.equal(t.finished[0].provisional, false);
 });
 
-test("Safari ends a sentence once without starting another request outside a user gesture", () => {
+test("iPad keeps listening after a pause by starting the next round, then joins the text", () => {
   const t = setup("sentence", null, true);
   const first = t.runs[0];
   first.onstart();
-  first.onresult({ results: [result("오늘은 비가 와요")] });
+  first.onresult({ results: [result("저는 토끼가 좋아요")] });
   first.onend();
-  t.advance(10000);
-  assert.equal(t.runs.length, 1);
-  assert.equal(t.finished[0].text, "오늘은 비가 와요");
+  assert.equal(t.runs.length, 2);
+  assert.equal(t.finished.length, 0);
+  const second = t.runs[1];
+  second.onstart();
+  second.onresult({ results: [result("그리고 바나나도", false)] });
+  t.advance(1000);
+  second.onresult({ results: [result("그리고 바나나도 좋아요")] });
+  second.onend();
+  const third = t.runs[2];
+  third.onstart();
+  t.advance(2000);
+  third.onend?.();
   assert.equal(t.finished.length, 1);
+  assert.equal(t.finished[0].text, "저는 토끼가 좋아요 그리고 바나나도 좋아요");
+  assert.equal(t.finished[0].error, "");
   assert.equal(t.timers.size, 0);
+});
+
+test("iPad word play finishes as soon as Safari ends after the word", () => {
+  const t = setup("word", null, true, { chainAfterSpeech: false, silenceMs: 1500 });
+  t.runs[0].onstart();
+  t.runs[0].onresult({ results: [result("토끼")] });
+  t.runs[0].onend();
+  assert.equal(t.runs.length, 1);
+  assert.equal(t.finished[0].text, "토끼");
+});
+
+test("iPad waits for a child who starts talking late instead of ending early", () => {
+  const t = setup("word", null, true, { chainAfterSpeech: false });
+  t.runs[0].onstart();
+  t.advance(3000);
+  t.runs[0].onend();
+  assert.equal(t.finished.length, 0);
+  t.runs[1].onstart();
+  t.advance(3000);
+  t.runs[1].onerror({ error: "no-speech" });
+  assert.equal(t.finished.length, 0);
+  t.runs[2].onstart();
+  t.runs[2].onresult({ results: [result("바나나")] });
+  t.runs[2].onend();
+  assert.equal(t.finished[0].text, "바나나");
+  assert.equal(t.runs.length, 3);
+});
+
+test("iPad: nobody speaking across rounds still ends after the idle time", () => {
+  const t = setup("sentence", null, true);
+  t.runs[0].onstart();
+  t.advance(4000);
+  t.runs[0].onend();
+  t.runs[1].onstart();
+  t.advance(6000);
+  assert.equal(t.runs[1].stopped, true);
+  t.advance(1500);
+  assert.equal(t.finished.length, 1);
+  assert.equal(t.finished[0].error, "no-speech");
+});
+
+test("iPad keeps earlier words if a later round cannot start", () => {
+  const t = setup("sentence", null, true);
+  t.runs[0].onstart();
+  t.runs[0].onresult({ results: [result("안녕하세요")] });
+  t.runs[0].onend();
+  t.runs[1].onerror({ error: "not-allowed" });
+  assert.equal(t.finished[0].text, "안녕하세요");
+  assert.equal(t.finished[0].error, "");
 });
 
 test("a final word completes without reopening the microphone", () => {
@@ -179,25 +239,14 @@ test("stalled startup and missing stop events cannot leave the microphone button
   assert.equal(stop.runs[0].aborted, true);
 });
 
-test("iPad keeps listening through short pauses and waits for a late start to speak", () => {
+test("iPad uses one-shot requests (continuous mode returns no text on iPad Safari)", () => {
   const t = setup("sentence", null, true);
   const run = t.runs[0];
-  assert.equal(run.continuous, true);
+  assert.equal(run.continuous, false);
   assert.equal(run.interimResults, true);
   assert.equal(run.maxAlternatives, 1);
-  t.advance(14000);
-  assert.equal(t.finished.length, 0);
-  run.onstart();
-  t.advance(9000);
-  assert.equal(run.stopped, undefined);
-  run.onresult({ results: [result("이제", false)] });
-  t.advance(1500);
-  run.onresult({ results: [result("이제 말해요", false)] });
-  t.advance(1500);
-  assert.equal(run.stopped, undefined);
-  run.onresult({ results: [result("이제 말해요")] });
-  run.onend();
-  assert.equal(t.finished[0].text, "이제 말해요");
+  const desktop = setup("sentence", null, false);
+  assert.equal(desktop.runs[0].continuous, true);
 });
 
 test("a pause after speaking stops listening by itself and keeps what was heard", () => {
@@ -221,10 +270,22 @@ test("if nobody speaks, listening ends with a no-speech message instead of hangi
   const t = setup();
   t.runs[0].onstart();
   t.advance(9999);
-  assert.equal(t.finished.length, 0);
+  assert.equal(t.runs[0].stopped, undefined);
   t.advance(1);
+  assert.equal(t.runs[0].stopped, true);
+  t.runs[0].onend();
   assert.equal(t.finished[0].error, "no-speech");
   assert.equal(t.timers.size, 0);
+});
+
+test("a word spoken just as the idle time runs out is still kept", () => {
+  const t = setup();
+  t.runs[0].onstart();
+  t.advance(10000);
+  t.runs[0].onresult({ results: [result("무지개")] });
+  t.runs[0].onend();
+  assert.equal(t.finished[0].text, "무지개");
+  assert.equal(t.finished[0].error, "");
 });
 
 test("Safari's repeated growing results are not written twice", () => {

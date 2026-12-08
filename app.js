@@ -623,6 +623,8 @@ function startBrowserRecognition() {
     isIOS: IS_IOS,
     silenceMs: SILENCE_MS[currentMode],
     idleMs: IDLE_MS,
+    // iPad: a word is done when Safari ends at the pause; a sentence keeps listening for more.
+    chainAfterSpeech: currentMode === "sentence",
     onState(phase) {
       updateRecordingState(true);
       wave.classList.toggle("is-active", phase === "listening");
