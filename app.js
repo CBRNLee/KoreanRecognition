@@ -26,13 +26,15 @@ const IS_IOS =
   /iPad|iPhone|iPod/.test(USER_AGENT) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const IS_ANDROID = /Android/i.test(USER_AGENT);
-const USE_LOCAL_SPEECH = IS_IOS && Boolean(navigator.mediaDevices?.getUserMedia &&
-  (window.AudioContext || window.webkitAudioContext) && window.WebAssembly);
+// Whisper runs inside the browser, so it only needs the microphone, Web Audio and WebAssembly.
+const CAN_USE_WHISPER = Boolean(navigator.mediaDevices?.getUserMedia &&
+  (window.AudioContext || window.webkitAudioContext) && window.WebAssembly &&
+  typeof WhisperKoreanSession !== "undefined");
 const engineChoice = document.getElementById("engineChoice");
-// The built-in recognizer (Apple on iPad/Mac Safari, Google on Chrome) is far more accurate in
-// Korean than the small on-device model, so the model is only the default when nothing else exists.
-let localSpeechSelected = USE_LOCAL_SPEECH && !SpeechRecognition;
-engineChoice.value = localSpeechSelected ? "local" : "native";
+// iPad Safari's built-in recognizer is unreliable from web pages, so iPad/iPhone use Whisper.
+// Mac and Android keep the browser's own recognizer (Apple/Google), which works well there.
+let localSpeechSelected = CAN_USE_WHISPER && (IS_IOS || !SpeechRecognition);
+engineChoice.value = localSpeechSelected ? "whisper" : "native";
 // How long a pause ends listening by itself, and how long to wait if nobody speaks at all.
 const SILENCE_MS = { word: 1500, sentence: 2500 };
 const IDLE_MS = 10000;
@@ -172,7 +174,7 @@ function addSpeechHistoryEntry(text, source) {
     text: normalizedText,
     mode: currentMode,
     source,
-    sourceLabel: source === "ai" ? "AI 기록" : source === "dictation" ? "받아쓰기 입력" : "기본 기록",
+    sourceLabel: source === "ai" ? "AI 기록" : source === "dictation" ? "받아쓰기 입력" : source === "whisper" ? "Whisper 기록" : "기본 기록",
     createdAt: new Date().toISOString()
   };
 
@@ -255,7 +257,7 @@ function updateDeviceTip() {
   }
 
   if (localSpeechSelected && !serverConfig.hasOpenAIKey) {
-    deviceTip.textContent = "처음 한 번 한국어 모델을 내려받아요(약 87MB). 듣는 동안 목소리는 이 기기에서 처리해요.";
+    deviceTip.textContent = "Whisper 인식: 처음 한 번 한국어 모델(약 140MB)을 내려받아요. 목소리는 이 기기 안에서만 처리돼요.";
     return;
   }
   if (!IS_MOBILE) {
@@ -285,9 +287,9 @@ function updateDeviceTip() {
 }
 
 function updateControlAvailability() {
-  document.getElementById("engineLabel").hidden = !USE_LOCAL_SPEECH || !SpeechRecognition || serverConfig.hasOpenAIKey;
+  document.getElementById("engineLabel").hidden = !CAN_USE_WHISPER || !SpeechRecognition || serverConfig.hasOpenAIKey;
   engineChoice.disabled = isRecording || isTranscribing;
-  const canRecord = serverConfig.hasOpenAIKey || USE_LOCAL_SPEECH || Boolean(SpeechRecognition);
+  const canRecord = serverConfig.hasOpenAIKey || CAN_USE_WHISPER || Boolean(SpeechRecognition);
   const canSpeak = serverConfig.hasOpenAIKey || Boolean(window.speechSynthesis);
   const blocked = isTranscribing;
 
@@ -490,9 +492,9 @@ async function loadServerConfig() {
       ? "AI 서버 없이도 기본 음성인식과 기록장 기능을 쓸 수 있어요."
       : "GitHub Pages에서는 AI 서버 없이 동작하므로 지원 브라우저가 필요해요.";
     updateDeviceTip();
-    if (USE_LOCAL_SPEECH) {
+    if (localSpeechSelected) {
       statusText.textContent = "말 시작을 누르고 마이크를 허용해주세요.";
-      livePreview.textContent = "말하는 동안 들린 글자가 여기에 나타나요.";
+      livePreview.textContent = "말을 마치면 들은 말이 글자로 나타나요.";
     }
     updateControlAvailability();
     return;
@@ -600,7 +602,7 @@ async function startRecording() {
 }
 
 function startBrowserRecognition() {
-  if (!USE_LOCAL_SPEECH && !SpeechRecognition) {
+  if (!CAN_USE_WHISPER && !SpeechRecognition) {
     statusText.textContent = "이 브라우저는 기본 음성인식을 지원하지 않아요. Chrome이나 Edge를 추천해요.";
     livePreview.textContent = "또는 `.env`에 OPENAI_API_KEY를 넣고 AI 모드로 실행해주세요.";
     return;
@@ -617,7 +619,7 @@ function startBrowserRecognition() {
   discardOnStop = false;
   restartAfterStop = false;
 
-  const Session = localSpeechSelected ? LocalKoreanSession : KoreanRecognitionSession;
+  const Session = localSpeechSelected ? WhisperKoreanSession : KoreanRecognitionSession;
   const session = new Session({
     Recognition: SpeechRecognition,
     isIOS: IS_IOS,
@@ -625,17 +627,22 @@ function startBrowserRecognition() {
     idleMs: IDLE_MS,
     // iPad: a word is done when Safari ends at the pause; a sentence keeps listening for more.
     chainAfterSpeech: currentMode === "sentence",
+    onProgress(ratio) {
+      livePreview.textContent = `한국어 모델 내려받는 중… ${Math.round(ratio * 100)}% (처음 한 번만)`;
+    },
     onState(phase) {
       updateRecordingState(true);
-      wave.classList.toggle("is-active", phase === "listening");
+      wave.classList.toggle("is-active", phase === "listening" || phase === "loadingModel");
       const messages = {
-        loadingModel: "지금 말해요! 소리를 받고 있어요. 처음에는 한국어 모델을 준비한 뒤 글자가 나와요.",
+        loadingModel: "지금 말해요! 소리를 받고 있어요. 처음 한 번은 한국어 모델을 내려받은 뒤 글자로 바꿔요.",
+        transcribing: "들은 말을 글자로 바꾸고 있어요. 잠시만 기다려주세요.",
         starting: "마이크를 준비하고 있어요. ‘지금 말해요’가 나오면 시작해요.",
         listening: "지금 말해요! 말을 멈추면 잠시 뒤 자동으로 끝나요. 바로 끝내려면 ‘듣기 끝’을 눌러요.",
         finishing: "마지막 말을 확인하고 있어요. 잠시만 기다려주세요."
       };
       statusText.textContent = messages[phase];
-      recordButton.querySelector(".record-text").textContent = phase === "starting" ? "준비 중" : "듣기 끝";
+      recordButton.querySelector(".record-text").textContent =
+        phase === "starting" ? "준비 중" : phase === "transcribing" ? "바꾸는 중" : "듣기 끝";
     },
     onPreview(text) {
       renderTranscript(text);
@@ -659,11 +666,15 @@ function startBrowserRecognition() {
 
       renderTranscript(text);
       if (text) {
-        const historyId = addSpeechHistoryEntry(text, "browser");
-        showRecognitionChoices(text, alternatives, historyId);
+        const historyId = addSpeechHistoryEntry(text, localSpeechSelected ? "whisper" : "browser");
+        // Word play: offer similar kindergarten words as one-tap corrections.
+        const suggestions = currentMode === "word" && !alternatives.length && typeof suggestKoreanWords === "function"
+          ? suggestKoreanWords(text) : [];
+        showRecognitionChoices(text, alternatives.length ? alternatives : suggestions, historyId);
       }
       const errors = {
-        "model-load": "한국어 모델을 열지 못했어요. Wi-Fi 연결을 확인하고 다시 눌러주세요.",
+        "model-load": "한국어 모델을 내려받지 못했어요. Wi-Fi 연결을 확인하고 다시 눌러주세요.",
+        transcribe: "글자로 바꾸다가 멈췄어요. 새로고침한 뒤 다시 눌러주세요.",
         decoder: "기기에서 음성을 처리하다 멈췄어요. 새로고침한 뒤 다시 눌러주세요.",
         "no-speech": "말이 들리지 않아서 듣기를 멈췄어요. ‘말 시작’을 누르고 ‘지금 말해요’가 나오면 말해주세요.",
         "audio-capture": "마이크를 쓸 수 없어요. 다른 앱의 녹음을 멈추고 다시 시도해주세요.",
@@ -691,7 +702,7 @@ function startBrowserRecognition() {
 }
 
 engineChoice.addEventListener("change", () => {
-  localSpeechSelected = USE_LOCAL_SPEECH && engineChoice.value === "local";
+  localSpeechSelected = CAN_USE_WHISPER && engineChoice.value === "whisper";
   updateDeviceTip();
   statusText.textContent = modeCopy[currentMode].readyStatus;
 });
