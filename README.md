@@ -122,6 +122,8 @@ npm start
 - `index.html`: 앱 화면 구조
 - `styles.css`: 유치원용 시각 디자인과 반응형 스타일
 - `app.js`: 브라우저 녹음, 전사 요청, AI 읽어주기 재생
+- `recognition-session.js`: 브라우저 기본 음성인식(Safari·Chrome) 듣기 흐름
+- `whisper-speech.js`: 기기 안 Whisper 음성인식(녹음, 말 멈춤 감지, 글자 변환, 단어 고침 버튼)
 - `server.js`: 정적 파일 서빙과 OpenAI STT/TTS API 연동
 - `.env.example`: 실행 환경 변수 예시
 - `assets/bunny-mic.svg`: 마이크를 든 토끼 캐릭터
