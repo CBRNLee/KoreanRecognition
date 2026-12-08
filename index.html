@@ -15,9 +15,9 @@
     <link rel="manifest" href="./site.webmanifest" />
     <link rel="icon" href="./assets/bunny-mic.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="./styles.css?v=20261208-2" />
-    <script defer src="./recognition-session.js?v=3"></script>
-    <script defer src="./local-speech.js?v=3"></script>
-    <script defer src="./app.js?v=3"></script>
+    <script defer src="./recognition-session.js?v=4"></script>
+    <script defer src="./local-speech.js?v=4"></script>
+    <script defer src="./app.js?v=4"></script>
   </head>
   <body>
     <div class="page-glow page-glow-left" aria-hidden="true"></div>
@@ -74,8 +74,8 @@
               <p class="prompt-chip" id="promptChip">예시: 토끼, 바나나, 무지개</p>
               <label id="engineLabel" hidden>듣는 방법
                 <select id="engineChoice">
-                  <option value="local">기기 내 한국어 인식</option>
-                  <option value="native">Safari 기본 인식</option>
+                  <option value="native">Safari 기본 인식 (추천)</option>
+                  <option value="local">기기 내 한국어 모델 (정확도 낮음)</option>
                 </select>
               </label>
               <button
@@ -189,7 +189,7 @@
             <ol>
               <li>큰 마이크 버튼을 눌러요.</li>
               <li>‘지금 말해요’가 나오면 단어 또는 문장을 말해요.</li>
-              <li>말을 마치면 ‘듣기 끝’을 눌러요.</li>
+              <li>말을 멈추면 잠시 뒤 자동으로 듣기가 끝나요. ‘듣기 끝’을 눌러도 돼요.</li>
               <li>화면에 나온 한글 문장을 확인해요.</li>
               <li>옆의 소리 버튼을 눌러 다시 들어요.</li>
             </ol>

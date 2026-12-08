@@ -179,20 +179,62 @@ test("stalled startup and missing stop events cannot leave the microphone button
   assert.equal(stop.runs[0].aborted, true);
 });
 
-test("iPad uses one-shot final results and does not force-stop while waiting for speech", () => {
+test("iPad keeps listening through short pauses and waits for a late start to speak", () => {
   const t = setup("sentence", null, true);
   const run = t.runs[0];
-  assert.equal(run.continuous, false);
+  assert.equal(run.continuous, true);
   assert.equal(run.interimResults, true);
   assert.equal(run.maxAlternatives, 1);
   t.advance(14000);
   assert.equal(t.finished.length, 0);
   run.onstart();
-  t.advance(10000);
+  t.advance(9000);
+  assert.equal(run.stopped, undefined);
+  run.onresult({ results: [result("이제", false)] });
+  t.advance(1500);
+  run.onresult({ results: [result("이제 말해요", false)] });
+  t.advance(1500);
   assert.equal(run.stopped, undefined);
   run.onresult({ results: [result("이제 말해요")] });
   run.onend();
   assert.equal(t.finished[0].text, "이제 말해요");
+});
+
+test("a pause after speaking stops listening by itself and keeps what was heard", () => {
+  const t = setup();
+  const run = t.runs[0];
+  run.onstart();
+  run.onresult({ results: [result("오늘은 비가 와요", false)] });
+  t.advance(1999);
+  assert.equal(run.stopped, undefined);
+  t.advance(1);
+  assert.equal(run.stopped, true);
+  assert.equal(t.states.at(-1), "finishing");
+  run.onresult({ results: [result("오늘은 비가 와요")] });
+  run.onend();
+  assert.equal(t.finished.length, 1);
+  assert.equal(t.finished[0].text, "오늘은 비가 와요");
+  assert.equal(t.finished[0].error, "");
+});
+
+test("if nobody speaks, listening ends with a no-speech message instead of hanging", () => {
+  const t = setup();
+  t.runs[0].onstart();
+  t.advance(9999);
+  assert.equal(t.finished.length, 0);
+  t.advance(1);
+  assert.equal(t.finished[0].error, "no-speech");
+  assert.equal(t.timers.size, 0);
+});
+
+test("Safari's repeated growing results are not written twice", () => {
+  const t = setup("sentence", null, true);
+  const run = t.runs[0];
+  run.onstart();
+  run.onresult({ results: [result("오늘은"), result("오늘은 비가"), result("오늘은 비가 와요")] });
+  t.session.stop();
+  run.onend();
+  assert.equal(t.finished[0].text, "오늘은 비가 와요");
 });
 
 test("an iPad final result may arrive several seconds after the user taps stop", () => {

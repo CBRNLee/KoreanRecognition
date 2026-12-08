@@ -29,7 +29,13 @@ const IS_ANDROID = /Android/i.test(USER_AGENT);
 const USE_LOCAL_SPEECH = IS_IOS && Boolean(navigator.mediaDevices?.getUserMedia &&
   (window.AudioContext || window.webkitAudioContext) && window.WebAssembly);
 const engineChoice = document.getElementById("engineChoice");
-let localSpeechSelected = USE_LOCAL_SPEECH;
+// The built-in recognizer (Apple on iPad/Mac Safari, Google on Chrome) is far more accurate in
+// Korean than the small on-device model, so the model is only the default when nothing else exists.
+let localSpeechSelected = USE_LOCAL_SPEECH && !SpeechRecognition;
+engineChoice.value = localSpeechSelected ? "local" : "native";
+// How long a pause ends listening by itself, and how long to wait if nobody speaks at all.
+const SILENCE_MS = { word: 1500, sentence: 2500 };
+const IDLE_MS = 10000;
 const IS_MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test(USER_AGENT) || navigator.maxTouchPoints > 1;
 const HISTORY_STORAGE_KEY = "malrang-speech-history-v1";
 const HISTORY_LIMIT = 40;
@@ -38,12 +44,12 @@ const IS_GITHUB_PAGES = window.location.hostname.endsWith("github.io");
 const modeCopy = {
   word: {
     prompt: "예시: 토끼, 바나나, 무지개",
-    readyStatus: "버튼을 누르고 ‘지금 말해요’가 나오면 한 단어를 말해주세요.",
+    readyStatus: "버튼을 누르고 ‘지금 말해요’가 나오면 한 단어를 말해주세요. 말을 멈추면 자동으로 끝나요.",
     guide: "단어 한 개를 천천히 말해보세요."
   },
   sentence: {
     prompt: "예시: 오늘은 비가 와요, 저는 노란 우산이 좋아요",
-    readyStatus: "버튼을 누르고 ‘지금 말해요’가 나오면 말해주세요. 마치면 ‘듣기 끝’을 눌러요.",
+    readyStatus: "버튼을 누르고 ‘지금 말해요’가 나오면 말해주세요. 말을 멈추면 잠시 뒤 자동으로 끝나요.",
     guide: "짧은 문장을 천천히 말해보세요."
   }
 };
@@ -615,13 +621,15 @@ function startBrowserRecognition() {
   const session = new Session({
     Recognition: SpeechRecognition,
     isIOS: IS_IOS,
+    silenceMs: SILENCE_MS[currentMode],
+    idleMs: IDLE_MS,
     onState(phase) {
       updateRecordingState(true);
       wave.classList.toggle("is-active", phase === "listening");
       const messages = {
         loadingModel: "지금 말해요! 소리를 받고 있어요. 처음에는 한국어 모델을 준비한 뒤 글자가 나와요.",
         starting: "마이크를 준비하고 있어요. ‘지금 말해요’가 나오면 시작해요.",
-        listening: "지금 말해요! 말을 마친 뒤 결과가 나올 때까지 잠깐 기다려주세요.",
+        listening: "지금 말해요! 말을 멈추면 잠시 뒤 자동으로 끝나요. 바로 끝내려면 ‘듣기 끝’을 눌러요.",
         finishing: "마지막 말을 확인하고 있어요. 잠시만 기다려주세요."
       };
       statusText.textContent = messages[phase];
@@ -655,7 +663,7 @@ function startBrowserRecognition() {
       const errors = {
         "model-load": "한국어 모델을 열지 못했어요. Wi-Fi 연결을 확인하고 다시 눌러주세요.",
         decoder: "기기에서 음성을 처리하다 멈췄어요. 새로고침한 뒤 다시 눌러주세요.",
-        "no-speech": "아직 말이 들리지 않았어요. ‘다시 듣기’를 누르고 준비 표시 뒤에 말해주세요.",
+        "no-speech": "말이 들리지 않아서 듣기를 멈췄어요. ‘말 시작’을 누르고 ‘지금 말해요’가 나오면 말해주세요.",
         "audio-capture": "마이크를 쓸 수 없어요. 다른 앱의 녹음을 멈추고 다시 시도해주세요.",
         "not-allowed": "마이크 또는 음성인식 권한이 꺼져 있어요. Safari의 이 웹사이트 설정에서 허용해주세요.",
         "service-not-allowed": "기기의 음성인식 서비스를 사용할 수 없어요. 기기 설정과 사용 제한을 확인해주세요.",

@@ -1,8 +1,11 @@
 // Keep one recognition request per tap; Safari may require a fresh user gesture to start again.
+// The request keeps listening through short pauses and ends on its own after a longer silence.
 class KoreanRecognitionSession {
-  constructor({ Recognition, isIOS = false, onState, onPreview, onFinish }) {
+  constructor({ Recognition, isIOS = false, silenceMs = 2000, idleMs = 10000, onState, onPreview, onFinish }) {
     this.Recognition = Recognition;
     this.isIOS = isIOS;
+    this.silenceMs = silenceMs;
+    this.idleMs = idleMs;
     this.onState = onState;
     this.onPreview = onPreview;
     this.onFinish = onFinish;
@@ -30,7 +33,8 @@ class KoreanRecognitionSession {
     try {
       recognition = new this.Recognition();
       recognition.lang = "ko-KR";
-      recognition.continuous = false;
+      // One-shot mode ends at the first short pause (or before a child starts talking).
+      recognition.continuous = true;
       recognition.interimResults = true;
       recognition.maxAlternatives = this.isIOS ? 1 : 3;
       this.active = recognition;
@@ -45,6 +49,8 @@ class KoreanRecognitionSession {
           return;
         }
         this.onState("listening");
+        // Nobody spoke at all: release the microphone instead of waiting for the 60 s limit.
+        this.timer("idle", this.idleMs, () => this.finish(this.text() ? "" : "no-speech"));
       };
       recognition.onresult = (event) => {
         if (this.finished || recognition !== this.active) return;
@@ -53,7 +59,13 @@ class KoreanRecognitionSession {
           final: result.isFinal,
           choices: Array.from(result, (choice) => this.normalize(choice.transcript)).filter(Boolean)
         }));
-        this.onPreview(this.text());
+        const text = this.text();
+        this.onPreview(text);
+        if (text && !this.ending) {
+          // Every new word restarts the countdown; a long enough pause ends listening.
+          clearTimeout(this.timers.get("idle"));
+          this.timer("silence", this.silenceMs, () => this.stop());
+        }
       };
       recognition.onerror = (event) => {
         if (this.finished || recognition !== this.active) return;
@@ -87,7 +99,17 @@ class KoreanRecognitionSession {
   }
 
   text() {
-    return this.normalize(this.segments().map((result) => result.choices[0]).join(" "));
+    // Safari in continuous mode can repeat the growing sentence as separate results
+    // ("오늘은", "오늘은 비가", ...). Keep only the longest version of such a chain.
+    const squash = (value) => value.replace(/\s/g, "");
+    const parts = [];
+    for (const segment of this.segments()) {
+      const current = segment.choices[0];
+      const last = parts[parts.length - 1];
+      if (last && squash(current).startsWith(squash(last))) parts[parts.length - 1] = current;
+      else if (!last || !squash(last).startsWith(squash(current))) parts.push(current);
+    }
+    return this.normalize(parts.join(" "));
   }
 
   alternatives() {

@@ -38,8 +38,8 @@ function loadKoreanModel() {
 }
 
 class LocalKoreanSession {
-  constructor({ onState, onPreview, onFinish }) {
-    Object.assign(this, { onState, onPreview, onFinish });
+  constructor({ silenceMs = 2000, idleMs = 10000, onState, onPreview, onFinish }) {
+    Object.assign(this, { silenceMs, idleMs, onState, onPreview, onFinish });
     this.buffer = [];
     this.words = [];
     this.partial = "";
@@ -89,7 +89,11 @@ class LocalKoreanSession {
       for (const samples of this.buffer) this.send(samples);
       this.buffer.length = 0;
       if (this.ending) this.flush();
-      else this.onState("listening");
+      else {
+        this.onState("listening");
+        // Nobody spoke at all: release the microphone instead of waiting for the 60 s limit.
+        this.idle = setTimeout(() => { if (!this.text()) this.finish("no-speech"); }, this.idleMs);
+      }
     } catch (error) {
       this.finish(error.name === "NotAllowedError" ? "not-allowed" :
         error.message === "model-load" ? "model-load" : "audio-capture");
@@ -124,12 +128,13 @@ class LocalKoreanSession {
       this.partial = result.partial || "";
     }
     this.onPreview(this.text());
+    if (this.text()) clearTimeout(this.idle);
     if (this.flushing) return this.finish();
     this.pending--;
     if (this.ending) this.flush();
     else if (final && this.words.length) {
       clearTimeout(this.endpoint);
-      this.endpoint = setTimeout(() => this.stop(), 1600);
+      this.endpoint = setTimeout(() => this.stop(), this.silenceMs);
     } else if (this.partial) clearTimeout(this.endpoint);
   }
 
@@ -141,6 +146,7 @@ class LocalKoreanSession {
   releaseMicrophone() {
     clearTimeout(this.limit);
     clearTimeout(this.endpoint);
+    clearTimeout(this.idle);
     if (this.processor) {
       this.processor.onaudioprocess = null;
       this.processor.disconnect();
