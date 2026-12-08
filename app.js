@@ -34,10 +34,13 @@ const engineChoice = document.getElementById("engineChoice");
 // The browser's own recognizer (Apple on iPad/Mac Safari, Google on Chrome) is the most accurate
 // in Korean; Whisper is the default only where no built-in recognizer exists.
 let localSpeechSelected = CAN_USE_WHISPER && !SpeechRecognition;
-// iPad/iPhone: Apple's keyboard dictation is the default; Safari's own web recognizer often
-// works only once per page there.
+// iPad/iPhone: Safari's recognizer, used the simple way (safari-oneshot.js), is the default.
+// Apple keyboard dictation stays selectable.
 const voiceCatcher = document.getElementById("voiceCatcher");
-let keyboardSelected = IS_IOS && Boolean(voiceCatcher);
+let keyboardSelected = IS_IOS && Boolean(voiceCatcher) && !SpeechRecognition;
+// Have a Safari recognizer ready before the first tap, as the well-working app does.
+const USE_SAFARI_ONESHOT = IS_IOS && Boolean(SpeechRecognition) && typeof SafariOneShotSession !== "undefined";
+if (USE_SAFARI_ONESHOT) SafariOneShotSession.prepare(SpeechRecognition);
 if (!IS_IOS) engineChoice.querySelector?.('option[value="keyboard"]')?.remove?.();
 engineChoice.value = keyboardSelected ? "keyboard" : localSpeechSelected ? "whisper" : "native";
 // How long a pause ends listening by itself, and how long to wait if nobody speaks at all.
@@ -654,8 +657,10 @@ function startBrowserRecognition() {
   restartAfterStop = false;
 
   const Session = keyboardSelected ? KeyboardDictationSession
-    : localSpeechSelected ? WhisperKoreanSession : KoreanRecognitionSession;
-  const engineName = keyboardSelected ? "애플 받아쓰기" : localSpeechSelected ? "Whisper" : "브라우저";
+    : localSpeechSelected ? WhisperKoreanSession
+    : USE_SAFARI_ONESHOT ? SafariOneShotSession : KoreanRecognitionSession;
+  const engineName = keyboardSelected ? "애플 받아쓰기" : localSpeechSelected ? "Whisper"
+    : USE_SAFARI_ONESHOT ? "Safari 한 번 듣기" : "브라우저";
   if (debugBox) {
     debugStartedAt = Date.now();
     debugBox.textContent += `--- 말 시작 (${engineName}, ${currentMode}) ---\n`;
@@ -681,7 +686,7 @@ function startBrowserRecognition() {
         loadingModel: "지금 말해요! 소리를 받고 있어요. 처음 한 번은 한국어 모델을 내려받은 뒤 글자로 바꿔요.",
         transcribing: "들은 말을 글자로 바꾸고 있어요. 잠시만 기다려주세요.",
         starting: "마이크를 준비하고 있어요. ‘지금 말해요’가 나오면 시작해요.",
-        listening: "지금 말해요! 말을 멈추면 잠시 뒤 자동으로 끝나요. 바로 끝내려면 ‘듣기 끝’을 눌러요.",
+        listening: "지금 말해요! 말을 멈추면 자동으로 끝나요. 바로 끝내려면 ‘듣기 끝’을 눌러요.",
         finishing: "마지막 말을 확인하고 있어요. 잠시만 기다려주세요."
       };
       statusText.textContent = messages[phase];

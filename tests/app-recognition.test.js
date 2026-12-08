@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-function app({ search = "", engine = "native" } = {}) {
+function app({ search = "", engine = "native", oneshot = false } = {}) {
   class Element {
     constructor() {
       this.value = "";
@@ -32,10 +32,10 @@ function app({ search = "", engine = "native" } = {}) {
   const storage = new Map();
   const runs = [];
   class Recognition {
-    constructor() { runs.push(this); }
-    start() {}
-    stop() { this.stopped = true; }
-    abort() {}
+    constructor() { runs.push(this); this.calls = []; }
+    start() { this.calls.push("start"); }
+    stop() { this.stopped = true; this.calls.push("stop"); }
+    abort() { this.calls.push("abort"); }
   }
   const modes = ["word", "sentence"].map((mode) => {
     const element = new Element();
@@ -70,13 +70,16 @@ function app({ search = "", engine = "native" } = {}) {
     setTimeout, clearTimeout,
     crypto: { randomUUID: () => `test-${storage.size}-${runs.length}` }
   });
-  for (const filename of ["recognition-session.js", "keyboard-dictation.js", "app.js"]) {
+  const files = ["recognition-session.js", ...(oneshot ? ["safari-oneshot.js"] : []), "keyboard-dictation.js", "app.js"];
+  for (const filename of files) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "..", filename), "utf8"), context);
   }
   const engineChoice = elements.get("engineChoice");
   const defaultEngine = engineChoice.value;
-  engineChoice.value = engine;
-  engineChoice.listeners.change();
+  if (engine) {
+    engineChoice.value = engine;
+    engineChoice.listeners.change();
+  }
   return {
     elements, runs, document, modes, defaultEngine,
     history: () => JSON.parse(storage.get("malrang-speech-history-v1") || "[]")
@@ -217,7 +220,6 @@ test("?debug=1 shows what the recognizer did on screen", () => {
 
 test("iPad starts with Apple keyboard dictation: the tap opens the keyboard and a pause saves the words", async () => {
   const t = app({ engine: "keyboard" });
-  assert.equal(t.defaultEngine, "keyboard");
   const record = t.elements.get("recordButton");
   const catcher = t.elements.get("voiceCatcher");
   assert.equal(t.elements.get("dictationButton").hidden, true, "no separate memo box");
@@ -254,4 +256,21 @@ test("iPad dictation: closing the keyboard without words explains where the micr
   assert.equal(t.history().length, 0);
   assert.match(t.elements.get("statusText").textContent, /🎤/);
   assert.match(t.elements.get("livePreview").textContent, /받아쓰기 활성화/);
+});
+
+test("iPad defaults to Safari recognition used the simple way, and every tap works", async () => {
+  const t = app({ oneshot: true, engine: undefined });
+  assert.equal(t.defaultEngine, "native");
+  const record = t.elements.get("recordButton");
+  for (const word of ["토끼", "바나나", "무지개"]) {
+    record.click();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    const recognition = t.runs.at(-1);
+    assert.deepEqual(recognition.calls, ["abort", "start"]);
+    recognition.onstart();
+    recognition.onresult({ results: [result(word)] });
+    recognition.onend();
+    await new Promise((resolve) => setTimeout(resolve, 150));
+  }
+  assert.deepEqual(t.history().map((entry) => entry.text), ["무지개", "바나나", "토끼"]);
 });
