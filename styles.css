@@ -521,6 +521,27 @@ button:disabled {
   line-height: 1.55;
 }
 
+.recognition-choices p {
+  color: var(--ink-soft);
+  line-height: 1.6;
+}
+
+.recognition-choice-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.recognition-choice-list button {
+  min-height: 48px;
+  white-space: normal;
+  text-align: left;
+}
+
+[hidden] {
+  display: none !important;
+}
+
 .speak-button {
   width: 62px;
   height: 62px;

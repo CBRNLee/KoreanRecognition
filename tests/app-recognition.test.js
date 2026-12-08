@@ -1,0 +1,124 @@
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+function app() {
+  class Element {
+    constructor() {
+      this.children = [];
+      this.attributes = {};
+      this.listeners = {};
+      this.classList = { toggle() {} };
+    }
+    set innerHTML(value) { this.html = value; this.children = []; }
+    get innerHTML() { return this.html; }
+    append(child) { this.children.push(child); }
+    replaceChildren() { this.children = []; }
+    setAttribute(key, value) { this.attributes[key] = value; }
+    addEventListener(event, callback) { this.listeners[event] = callback; }
+    querySelector() { return this.label ||= new Element(); }
+    querySelectorAll() { return this.children; }
+    click() { this.listeners.click?.(); }
+  }
+  const elements = new Map();
+  const storage = new Map();
+  const runs = [];
+  class Recognition {
+    constructor() { runs.push(this); }
+    start() {}
+    stop() {}
+    abort() {}
+  }
+  const modes = ["word", "sentence"].map((mode) => {
+    const element = new Element();
+    element.dataset = { mode };
+    return element;
+  });
+  const document = {
+    hidden: false,
+    listeners: {},
+    querySelectorAll: () => modes,
+    getElementById(id) {
+      if (!elements.has(id)) elements.set(id, new Element());
+      return elements.get(id);
+    },
+    createElement: () => new Element(),
+    addEventListener(event, callback) { this.listeners[event] = callback; }
+  };
+  const context = vm.createContext({
+    document,
+    navigator: { userAgent: "iPad", platform: "MacIntel", maxTouchPoints: 5 },
+    window: {
+      SpeechRecognition: Recognition,
+      speechSynthesis: { getVoices: () => [], cancel() {}, addEventListener() {} },
+      location: { hostname: "cbrnlee.github.io" },
+      localStorage: {
+        getItem: (key) => storage.get(key) || null,
+        setItem: (key, value) => storage.set(key, value),
+        removeItem: (key) => storage.delete(key)
+      }
+    },
+    setTimeout, clearTimeout,
+    crypto: { randomUUID: () => `test-${storage.size}-${runs.length}` }
+  });
+  for (const filename of ["recognition-session.js", "app.js"]) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, "..", filename), "utf8"), context);
+  }
+  return {
+    elements, runs, document, modes,
+    history: () => JSON.parse(storage.get("malrang-speech-history-v1") || "[]")
+  };
+}
+
+function result(text, alternatives = []) {
+  return Object.assign([text, ...alternatives].map((transcript) => ({ transcript })), { isFinal: true });
+}
+
+test("iPad UI waits for ready and saves one history entry; choosing another result edits that entry", () => {
+  const t = app();
+  const record = t.elements.get("recordButton");
+  record.click();
+  assert.match(t.elements.get("statusText").textContent, /마이크를 준비/);
+  const run = t.runs[0];
+  run.onstart();
+  assert.match(t.elements.get("statusText").textContent, /지금 말해요/);
+  run.onresult({ results: [result("토기", ["토끼"])] });
+  record.click();
+  run.onend();
+  assert.equal(t.history().length, 1);
+  assert.equal(t.elements.get("speakButton").disabled, false);
+  const choices = t.elements.get("recognitionChoiceList").children;
+  choices[1].click();
+  assert.equal(t.elements.get("transcriptOutput").textContent, "토끼");
+  assert.equal(t.history().length, 1);
+  assert.equal(t.history()[0].text, "토끼");
+  choices[0].click();
+  assert.equal(t.history()[0].text, "토기");
+});
+
+test("app keeps an actionable permission error after end and does not create a history entry", () => {
+  const t = app();
+  t.elements.get("recordButton").click();
+  const run = t.runs[0];
+  const end = run.onend;
+  run.onerror({ error: "not-allowed" });
+  end();
+  assert.match(t.elements.get("statusText").textContent, /권한/);
+  assert.equal(t.elements.get("recordButton").disabled, false);
+  assert.equal(t.history().length, 0);
+});
+
+test("clear while waiting for a final result does not restore or record discarded text", () => {
+  const t = app();
+  t.elements.get("recordButton").click();
+  const run = t.runs[0];
+  run.onstart();
+  run.onresult({ results: [result("지워요")] });
+  t.elements.get("recordButton").click();
+  t.elements.get("clearButton").click();
+  assert.equal(t.history().length, 0);
+  assert.equal(t.elements.get("transcriptOutput").textContent, "여기에 들은 말이 나타나요.");
+  assert.equal(t.elements.get("speakButton").disabled, true);
+});

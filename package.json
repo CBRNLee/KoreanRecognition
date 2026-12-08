@@ -4,6 +4,7 @@
   "private": true,
   "description": "유치원생을 위한 한글 음성인식과 자연스러운 읽어주기 웹앱",
   "scripts": {
+    "test": "node --test tests/*.test.js",
     "start": "node server.js",
     "dev": "node --watch server.js"
   }

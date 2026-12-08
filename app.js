@@ -13,6 +13,8 @@ const wave = document.getElementById("wave");
 const historyList = document.getElementById("historyList");
 const historyEmptyState = document.getElementById("historyEmptyState");
 const clearHistoryButton = document.getElementById("clearHistoryButton");
+const recognitionChoices = document.getElementById("recognitionChoices");
+const recognitionChoiceList = document.getElementById("recognitionChoiceList");
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition || null;
 const USER_AGENT = navigator.userAgent || "";
 const IS_IOS =
@@ -27,12 +29,12 @@ const IS_GITHUB_PAGES = window.location.hostname.endsWith("github.io");
 const modeCopy = {
   word: {
     prompt: "예시: 토끼, 바나나, 무지개",
-    readyStatus: "준비됐어요. 버튼을 누르고 한 단어를 말한 뒤 한 번 더 눌러 마쳐주세요.",
+    readyStatus: "버튼을 누르고 ‘지금 말해요’가 나오면 한 단어를 말해주세요.",
     guide: "단어 한 개를 천천히 말해보세요."
   },
   sentence: {
     prompt: "예시: 오늘은 비가 와요, 저는 노란 우산이 좋아요",
-    readyStatus: "준비됐어요. 버튼을 누르고 짧은 문장을 말한 뒤 한 번 더 눌러 마쳐주세요.",
+    readyStatus: "버튼을 누르고 ‘지금 말해요’가 나오면 말해주세요. 마치면 ‘듣기 끝’을 눌러요.",
     guide: "짧은 문장을 천천히 말해보세요."
   }
 };
@@ -50,8 +52,6 @@ let isGeneratingSpeech = false;
 let restartAfterStop = false;
 let discardOnStop = false;
 let browserRecognition = null;
-let browserInterimTranscript = "";
-let browserRecognizedText = "";
 let browserVoices = [];
 let selectedBrowserVoice = null;
 let speechHistory = [];
@@ -116,7 +116,11 @@ function loadSpeechHistory() {
 }
 
 function saveSpeechHistory() {
-  window.localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(speechHistory));
+  try {
+    window.localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(speechHistory));
+  } catch (error) {
+    deviceTip.textContent = "이 브라우저에 기록을 저장할 공간이 없어요. 지금 화면에서만 기록을 볼 수 있어요.";
+  }
 }
 
 function renderSpeechHistory() {
@@ -160,6 +164,37 @@ function addSpeechHistoryEntry(text, source) {
   speechHistory = [nextEntry, ...speechHistory].slice(0, HISTORY_LIMIT);
   saveSpeechHistory();
   renderSpeechHistory();
+  return nextEntry.id;
+}
+
+function showRecognitionChoices(text, alternatives = [], historyId) {
+  recognitionChoiceList.replaceChildren();
+  recognitionChoices.hidden = alternatives.length === 0;
+  if (!alternatives.length) return;
+
+  [text, ...alternatives].forEach((candidate) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "ghost-button";
+    button.textContent = candidate;
+    button.setAttribute("aria-pressed", String(candidate === currentTranscript));
+    button.addEventListener("click", () => {
+      stopPlayback();
+      renderTranscript(candidate);
+      const entry = speechHistory.find((entry) => entry.id === historyId);
+      if (entry) {
+        entry.text = candidate;
+        saveSpeechHistory();
+        renderSpeechHistory();
+      }
+      recognitionChoiceList.querySelectorAll("button").forEach((choice) => {
+        choice.setAttribute("aria-pressed", String(choice === button));
+      });
+      statusText.textContent = "고른 말로 바꿨어요. 소리 버튼으로 다시 들어보세요.";
+      updateControlAvailability();
+    });
+    recognitionChoiceList.append(button);
+  });
 }
 
 function clearSpeechHistory() {
@@ -217,7 +252,9 @@ function updateDeviceTip() {
   }
 
   if (SpeechRecognition) {
-    deviceTip.textContent = IS_ANDROID
+    deviceTip.textContent = IS_IOS
+      ? "아이패드·아이폰은 ‘지금 말해요’가 나온 뒤 말해주세요. 기기에서 20~30cm 떨어져 조용한 곳에서 말하면 좋아요."
+      : IS_ANDROID
       ? "무료 모드는 안드로이드 Chrome이나 Edge에서 가장 잘 동작해요."
       : "무료 모드는 휴대폰 브라우저 지원 차이가 커요. 안 되면 서버형 AI 모드가 더 안정적이에요.";
     return;
@@ -237,6 +274,9 @@ function updateControlAvailability() {
   retryButton.disabled = blocked || !canRecord;
   clearButton.disabled = isTranscribing;
   speakButton.disabled = !currentTranscript || blocked || isGeneratingSpeech || isRecording || !canSpeak;
+  recognitionChoiceList.querySelectorAll("button").forEach((button) => {
+    button.disabled = isRecording || blocked;
+  });
 }
 
 function stopPlayback() {
@@ -493,6 +533,7 @@ async function startRecording() {
   }
 
   stopPlayback();
+  showRecognitionChoices("");
 
   try {
     const preferredMimeType = getPreferredMimeType();
@@ -543,111 +584,74 @@ function startBrowserRecognition() {
   }
 
   stopPlayback();
-  browserInterimTranscript = "";
-  browserRecognizedText = "";
+  showRecognitionChoices("");
+  renderTranscript("");
   discardOnStop = false;
   restartAfterStop = false;
 
-  const recognition = new SpeechRecognition();
-  browserRecognition = recognition;
-  recognition.lang = "ko-KR";
-  recognition.continuous = false;
-  recognition.interimResults = true;
-  recognition.maxAlternatives = 3;
-
-  recognition.onresult = (event) => {
-    const finalChunks = [];
-    let interim = "";
-
-    for (let index = event.resultIndex; index < event.results.length; index += 1) {
-      const transcript = event.results[index][0].transcript;
-
-      if (event.results[index].isFinal) {
-        finalChunks.push(transcript);
-      } else {
-        interim += transcript;
+  const session = new KoreanRecognitionSession({
+    Recognition: SpeechRecognition,
+    mode: currentMode,
+    onState(phase) {
+      updateRecordingState(true);
+      wave.classList.toggle("is-active", phase === "listening");
+      const messages = {
+        starting: "마이크를 준비하고 있어요. ‘지금 말해요’가 나오면 시작해요.",
+        listening: "지금 말해요! 마치면 ‘듣기 끝’을 눌러주세요.",
+        reconnecting: "잠깐, 마이크를 다시 연결하고 있어요. 적힌 말은 그대로 있어요.",
+        finishing: "마지막 말을 확인하고 있어요. 잠시만 기다려주세요."
+      };
+      statusText.textContent = messages[phase];
+      recordButton.querySelector(".record-text").textContent = phase === "starting" ? "준비 중" : "듣기 끝";
+    },
+    onPreview(text) {
+      renderTranscript(text);
+      livePreview.textContent = text ? `듣는 중: ${text}` : modeCopy[currentMode].guide;
+    },
+    onFinish({ text, alternatives, provisional, error, discarded }) {
+      browserRecognition = null;
+      updateRecordingState(false);
+      const shouldRestart = restartAfterStop;
+      restartAfterStop = false;
+      discardOnStop = false;
+      if (shouldRestart) {
+        startRecording();
+        return;
       }
+      if (discarded) {
+        statusText.textContent = modeCopy[currentMode].readyStatus;
+        livePreview.textContent = modeCopy[currentMode].guide;
+        return;
+      }
+
+      renderTranscript(text);
+      if (text) {
+        const historyId = addSpeechHistoryEntry(text, "browser");
+        showRecognitionChoices(text, alternatives, historyId);
+      }
+      const errors = {
+        "no-speech": "아직 말이 들리지 않았어요. ‘다시 듣기’를 누르고 준비 표시 뒤에 말해주세요.",
+        "audio-capture": "마이크를 쓸 수 없어요. 다른 앱의 녹음을 멈추고 다시 시도해주세요.",
+        "not-allowed": "마이크 또는 음성인식 권한이 꺼져 있어요. Safari의 이 웹사이트 설정에서 허용해주세요.",
+        "service-not-allowed": "기기의 음성인식 서비스를 사용할 수 없어요. 기기 설정과 사용 제한을 확인해주세요.",
+        network: "음성인식 연결이 끊겼어요. 인터넷 연결을 확인하고 다시 눌러주세요.",
+        "language-not-supported": "기기에서 한국어 음성인식을 사용할 수 없어요. 한국어 언어 설정을 확인해주세요.",
+        "start-timeout": "마이크 준비가 오래 걸려요. 권한을 확인하고 ‘다시 듣기’를 눌러주세요.",
+        "start-failed": "음성인식을 시작하지 못했어요. Safari에서 새로고침한 뒤 다시 눌러주세요.",
+        aborted: "음성인식이 중단됐어요. ‘다시 듣기’를 눌러주세요."
+      };
+      statusText.textContent = error
+        ? (errors[error] || "음성인식이 중단됐어요. ‘다시 듣기’를 눌러주세요.")
+        : text ? "말을 적었어요. 소리 버튼으로 다시 들어보세요." : "아직 들은 말이 없어요. 다시 말해볼까요?";
+      livePreview.textContent = error && text
+        ? "끊기기 전까지 들은 말은 기록장에 보관했어요."
+        : provisional && text ? "아직 확정되지 않은 말이 포함되어 있어요. 들은 내용이 맞는지 확인해주세요."
+        : modeCopy[currentMode].guide;
+      updateControlAvailability();
     }
-
-    const nextFinalText = normalizeTranscript(finalChunks.join(" "));
-    const nextInterim = normalizeTranscript(interim);
-
-    if (nextFinalText) {
-      browserRecognizedText = nextFinalText;
-      renderTranscript(nextFinalText);
-      livePreview.textContent = "기본 모드로 들은 문장을 화면에 적었어요.";
-    }
-
-    if (nextInterim) {
-      browserInterimTranscript = nextInterim;
-      livePreview.textContent = `듣는 중: ${nextInterim}`;
-    }
-  };
-
-  recognition.onerror = (event) => {
-    browserRecognition = null;
-    updateRecordingState(false);
-    discardOnStop = false;
-    restartAfterStop = false;
-
-    const errorMessageMap = {
-      "no-speech": "소리가 잘 안 들렸어요. 조금 더 크게 말해볼까요?",
-      "audio-capture": "마이크를 사용할 수 없어요. 기기 설정을 확인해주세요.",
-      "not-allowed": "마이크 권한이 없어요. 브라우저 권한을 허용해주세요."
-    };
-
-    statusText.textContent =
-      errorMessageMap[event.error] || "기본 음성인식 중 문제가 생겼어요. 다시 한 번 시도해볼까요?";
-    livePreview.textContent = modeCopy[currentMode].guide;
-  };
-
-  recognition.onend = async () => {
-    browserRecognition = null;
-    updateRecordingState(false);
-
-    const shouldDiscard = discardOnStop;
-    const shouldRestart = restartAfterStop;
-    discardOnStop = false;
-    restartAfterStop = false;
-
-    if (shouldRestart) {
-      await startRecording();
-      return;
-    }
-
-    if (shouldDiscard) {
-      statusText.textContent = modeCopy[currentMode].readyStatus;
-      livePreview.textContent = modeCopy[currentMode].guide;
-      browserRecognizedText = "";
-      browserInterimTranscript = "";
-      return;
-    }
-
-    const finalizedText = browserRecognizedText || browserInterimTranscript;
-
-    if (finalizedText) {
-      renderTranscript(finalizedText);
-      addSpeechHistoryEntry(finalizedText, "browser");
-      statusText.textContent = "기본 모드로 인식을 마쳤어요. 소리 버튼으로 다시 들어볼 수 있어요.";
-      livePreview.textContent = "브라우저 기본 모드 결과예요.";
-      browserRecognizedText = "";
-      browserInterimTranscript = "";
-      return;
-    }
-
-    statusText.textContent = currentTranscript
-      ? "기본 모드 인식이 끝났어요. 필요하면 소리 버튼을 눌러 다시 들을 수 있어요."
-      : "아직 들은 말이 없어요. 한 번 더 천천히 말해보세요.";
-
-    if (!currentTranscript) {
-      livePreview.textContent = modeCopy[currentMode].guide;
-    }
-  };
-
-  recognition.start();
-  updateRecordingState(true);
-  statusText.textContent = "기본 모드로 듣고 있어요. 말을 마치면 큰 버튼을 한 번 더 눌러주세요.";
-  livePreview.textContent = "AI 키가 없어도 지금은 테스트할 수 있어요.";
+  });
+  browserRecognition = session;
+  session.start();
 }
 
 function stopRecording({ discard = false, restart = false } = {}) {
@@ -655,7 +659,7 @@ function stopRecording({ discard = false, restart = false } = {}) {
   restartAfterStop = restart;
 
   if (browserRecognition) {
-    browserRecognition.stop();
+    browserRecognition.stop({ discard });
     return;
   }
 
@@ -875,6 +879,7 @@ function speakTranscriptWithBrowser() {
 
 function clearTranscript() {
   stopPlayback();
+  showRecognitionChoices("");
   renderTranscript("");
 
   if (isRecording) {
@@ -911,6 +916,13 @@ retryButton.addEventListener("click", () => {
 clearButton.addEventListener("click", clearTranscript);
 speakButton.addEventListener("click", speakTranscript);
 clearHistoryButton.addEventListener("click", clearSpeechHistory);
+
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden && browserRecognition) {
+    restartAfterStop = false;
+    browserRecognition.stop();
+  }
+});
 
 setMode(currentMode);
 renderTranscript("");

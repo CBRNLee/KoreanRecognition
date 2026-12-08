@@ -14,8 +14,9 @@
     />
     <link rel="manifest" href="./site.webmanifest" />
     <link rel="icon" href="./assets/bunny-mic.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./styles.css" />
-    <script defer src="./app.js"></script>
+    <link rel="stylesheet" href="./styles.css?v=20261208" />
+    <script defer src="./recognition-session.js?v=20261208"></script>
+    <script defer src="./app.js?v=20261208"></script>
   </head>
   <body>
     <div class="page-glow page-glow-left" aria-hidden="true"></div>
@@ -82,7 +83,7 @@
                   <span class="record-text">말 시작</span>
                 </span>
               </button>
-              <p class="status-text" id="statusText">준비됐어요. 버튼을 누르고 또박또박 말해보세요.</p>
+              <p class="status-text" id="statusText" role="status">준비됐어요. 버튼을 누르고 ‘지금 말해요’가 나오면 말해보세요.</p>
 
               <div class="wave" id="wave" aria-hidden="true">
                 <span></span>
@@ -129,6 +130,10 @@
               <p class="live-preview" id="livePreview">단어 한 개도 좋고, 짧은 문장도 좋아요.</p>
               <p class="voice-status" id="voiceStatus">AI 목소리: 설정을 확인하는 중이에요.</p>
               <p class="device-tip" id="deviceTip">휴대폰에서는 마이크 권한을 허용한 뒤 사용하면 돼요.</p>
+              <div id="recognitionChoices" class="recognition-choices" hidden>
+                <p>다르게 들렸나요? 맞는 말을 골라주세요.</p>
+                <div id="recognitionChoiceList" class="recognition-choice-list"></div>
+              </div>
             </div>
           </div>
 
@@ -163,7 +168,8 @@
             <h2>화면에서 이렇게 진행돼요</h2>
             <ol>
               <li>큰 마이크 버튼을 눌러요.</li>
-              <li>단어 또는 문장을 천천히 말해요.</li>
+              <li>‘지금 말해요’가 나오면 단어 또는 문장을 말해요.</li>
+              <li>말을 마치면 ‘듣기 끝’을 눌러요.</li>
               <li>화면에 나온 한글 문장을 확인해요.</li>
               <li>옆의 소리 버튼을 눌러 다시 들어요.</li>
             </ol>
