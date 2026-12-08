@@ -15,9 +15,10 @@
     <link rel="manifest" href="./site.webmanifest" />
     <link rel="icon" href="./assets/bunny-mic.svg" type="image/svg+xml" />
     <link rel="stylesheet" href="./styles.css?v=20261208-2" />
-    <script defer src="./recognition-session.js?v=10"></script>
-    <script defer src="./whisper-speech.js?v=10"></script>
-    <script defer src="./app.js?v=10"></script>
+    <script defer src="./recognition-session.js?v=11"></script>
+    <script defer src="./whisper-speech.js?v=11"></script>
+    <script defer src="./keyboard-dictation.js?v=11"></script>
+    <script defer src="./app.js?v=11"></script>
   </head>
   <body>
     <div class="page-glow page-glow-left" aria-hidden="true"></div>
@@ -74,6 +75,7 @@
               <p class="prompt-chip" id="promptChip">예시: 토끼, 바나나, 무지개</p>
               <label id="engineLabel" hidden>듣는 방법
                 <select id="engineChoice">
+                  <option value="keyboard">애플 받아쓰기 (키보드 🎤, 아이패드 추천)</option>
                   <option value="native">브라우저 기본 인식 (추천)</option>
                   <option value="whisper">Whisper 인식 (기기 안)</option>
                 </select>
@@ -90,6 +92,9 @@
                   <span class="record-text">말 시작</span>
                 </span>
               </button>
+              <!-- iPad: an invisible field that opens the keyboard so its 🎤 dictation can be used. -->
+              <textarea class="voice-catcher" id="voiceCatcher" lang="ko" rows="1" tabindex="-1"
+                aria-label="받아쓰기" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false"></textarea>
               <p class="status-text" id="statusText" role="status">준비됐어요. 버튼을 누르고 ‘지금 말해요’가 나오면 말해보세요.</p>
 
               <div class="wave" id="wave" aria-hidden="true">

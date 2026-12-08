@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-function app({ search = "" } = {}) {
+function app({ search = "", engine = "native" } = {}) {
   class Element {
     constructor() {
       this.value = "";
@@ -21,6 +21,8 @@ function app({ search = "" } = {}) {
     replaceChildren() { this.children = []; }
     setAttribute(key, value) { this.attributes[key] = value; }
     addEventListener(event, callback) { this.listeners[event] = callback; }
+    removeEventListener(event) { delete this.listeners[event]; }
+    blur() { this.focused = false; }
     querySelector() { return this.label ||= new Element(); }
     querySelectorAll() { return this.children; }
     click() { this.listeners.click?.(); }
@@ -68,11 +70,15 @@ function app({ search = "" } = {}) {
     setTimeout, clearTimeout,
     crypto: { randomUUID: () => `test-${storage.size}-${runs.length}` }
   });
-  for (const filename of ["recognition-session.js", "app.js"]) {
+  for (const filename of ["recognition-session.js", "keyboard-dictation.js", "app.js"]) {
     vm.runInContext(fs.readFileSync(path.join(__dirname, "..", filename), "utf8"), context);
   }
+  const engineChoice = elements.get("engineChoice");
+  const defaultEngine = engineChoice.value;
+  engineChoice.value = engine;
+  engineChoice.listeners.change();
   return {
-    elements, runs, document, modes,
+    elements, runs, document, modes, defaultEngine,
     history: () => JSON.parse(storage.get("malrang-speech-history-v1") || "[]")
   };
 }
@@ -207,4 +213,45 @@ test("?debug=1 shows what the recognizer did on screen", () => {
   assert.match(box.textContent, /말 시작/);
   assert.match(box.textContent, /start 1/);
   assert.match(box.textContent, /result ✓토끼/);
+});
+
+test("iPad starts with Apple keyboard dictation: the tap opens the keyboard and a pause saves the words", async () => {
+  const t = app({ engine: "keyboard" });
+  assert.equal(t.defaultEngine, "keyboard");
+  const record = t.elements.get("recordButton");
+  const catcher = t.elements.get("voiceCatcher");
+  assert.equal(t.elements.get("dictationButton").hidden, true, "no separate memo box");
+  record.click();
+  assert.equal(catcher.focused, true, "keyboard opens inside the tap");
+  assert.match(t.elements.get("statusText").textContent, /🎤/);
+  assert.equal(t.runs.length, 0, "Safari's web recognizer is not used");
+  catcher.value = "토\uFFFC";
+  catcher.listeners.input();
+  assert.equal(t.elements.get("transcriptOutput").textContent, "토");
+  catcher.value = "토끼";
+  catcher.listeners.input();
+  await new Promise((resolve) => setTimeout(resolve, 2100));
+  assert.equal(catcher.focused, false, "keyboard closes by itself");
+  assert.equal(catcher.value, "");
+  assert.equal(t.history().length, 1);
+  assert.equal(t.history()[0].text, "토끼");
+  assert.equal(t.elements.get("transcriptOutput").textContent, "토끼");
+
+  record.click();
+  assert.equal(catcher.focused, true, "the second tap works the same way");
+  catcher.value = "바나나";
+  catcher.listeners.input();
+  record.click();
+  assert.equal(t.history().length, 2);
+  assert.equal(t.history()[0].text, "바나나");
+});
+
+test("iPad dictation: closing the keyboard without words explains where the microphone is", async () => {
+  const t = app({ engine: "keyboard" });
+  t.elements.get("recordButton").click();
+  t.elements.get("voiceCatcher").listeners.blur();
+  await new Promise((resolve) => setTimeout(resolve, 600));
+  assert.equal(t.history().length, 0);
+  assert.match(t.elements.get("statusText").textContent, /🎤/);
+  assert.match(t.elements.get("livePreview").textContent, /받아쓰기 활성화/);
 });
