@@ -82,7 +82,8 @@ class KoreanRecognitionSession {
         if (text && !this.ending) {
           // Every new word restarts the countdown; a long enough pause ends listening.
           clearTimeout(this.timers.get("idle"));
-          this.timer("silence", this.silenceMs, () => this.stop());
+          // iPad: Safari's "final" answer can take seconds, so finish at once with what was heard.
+          this.timer("silence", this.silenceMs, () => (this.isIOS && this.text() ? this.finish() : this.stop()));
         }
       };
       recognition.onerror = (event) => {
@@ -192,8 +193,9 @@ class KoreanRecognitionSession {
     this.onState("finishing");
     // Wait for Safari's last result after stop(), but never leave the button stuck.
     // An iPad round that has heard nothing yet (or a stop because nobody spoke) only gets a short wait.
+    // iPad: with words already heard, give the last word only a moment; otherwise a short wait.
     const quietRound = !this.results.length && (this.noSpeech || this.committed.length > 0);
-    const wait = !this.isIOS ? 3000 : quietRound ? 1500 : 8000;
+    const wait = !this.isIOS ? 3000 : this.text() ? 700 : quietRound ? 1500 : 2500;
     this.timer("stop", wait, () => this.finish());
     try {
       this.active.stop();
@@ -217,7 +219,8 @@ class KoreanRecognitionSession {
     this.onFinish({
       text,
       alternatives: this.discarded ? [] : this.alternatives(),
-      provisional: this.segments().some((segment) => !segment.final),
+      // iPad finishes on purpose before Safari confirms, so its text is not flagged as unsure.
+      provisional: !this.isIOS && this.segments().some((segment) => !segment.final),
       error,
       discarded: Boolean(this.discarded)
     });

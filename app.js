@@ -31,9 +31,9 @@ const CAN_USE_WHISPER = Boolean(navigator.mediaDevices?.getUserMedia &&
   (window.AudioContext || window.webkitAudioContext) && window.WebAssembly &&
   typeof WhisperKoreanSession !== "undefined");
 const engineChoice = document.getElementById("engineChoice");
-// iPad Safari's built-in recognizer is unreliable from web pages, so iPad/iPhone use Whisper.
-// Mac and Android keep the browser's own recognizer (Apple/Google), which works well there.
-let localSpeechSelected = CAN_USE_WHISPER && (IS_IOS || !SpeechRecognition);
+// The browser's own recognizer (Apple on iPad/Mac Safari, Google on Chrome) is the most accurate
+// in Korean; Whisper is the default only where no built-in recognizer exists.
+let localSpeechSelected = CAN_USE_WHISPER && !SpeechRecognition;
 engineChoice.value = localSpeechSelected ? "whisper" : "native";
 // How long a pause ends listening by itself, and how long to wait if nobody speaks at all.
 const SILENCE_MS = { word: 1500, sentence: 2500 };

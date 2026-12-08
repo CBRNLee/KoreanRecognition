@@ -298,12 +298,12 @@ test("Safari's repeated growing results are not written twice", () => {
   assert.equal(t.finished[0].text, "오늘은 비가 와요");
 });
 
-test("an iPad final result may arrive several seconds after the user taps stop", () => {
+test("an iPad final result may arrive a little after the user taps stop", () => {
   const t = setup("sentence", null, true);
   const run = t.runs[0];
   run.onstart();
   t.session.stop();
-  t.advance(4000);
+  t.advance(2000);
   assert.equal(t.finished.length, 0);
   run.onresult({ results: [result("마지막 말")] });
   run.onend();
@@ -328,4 +328,30 @@ test("an interim-only result is explicitly marked provisional", () => {
   t.runs[0].onend();
   assert.equal(t.finished[0].text, "안녕");
   assert.equal(t.finished[0].provisional, true);
+});
+
+test("iPad finishes right after the pause with the words heard, without waiting for Safari", () => {
+  const t = setup("sentence", null, true, { silenceMs: 2500 });
+  const run = t.runs[0];
+  run.onstart();
+  run.onresult({ results: [result("오늘은 비가 와요", false)] });
+  t.advance(2499);
+  assert.equal(t.finished.length, 0);
+  t.advance(1);
+  assert.equal(t.finished.length, 1);
+  assert.equal(t.finished[0].text, "오늘은 비가 와요");
+  assert.equal(t.finished[0].provisional, false);
+  assert.equal(run.aborted, true);
+});
+
+test("iPad: tapping stop after speaking shows the text within a moment", () => {
+  const t = setup("sentence", null, true);
+  const run = t.runs[0];
+  run.onstart();
+  run.onresult({ results: [result("토끼가 좋아요", false)] });
+  t.session.stop();
+  t.advance(699);
+  assert.equal(t.finished.length, 0);
+  t.advance(1);
+  assert.equal(t.finished[0].text, "토끼가 좋아요");
 });
