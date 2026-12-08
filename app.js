@@ -38,6 +38,26 @@ engineChoice.value = localSpeechSelected ? "whisper" : "native";
 // How long a pause ends listening by itself, and how long to wait if nobody speaks at all.
 const SILENCE_MS = { word: 1500, sentence: 2500 };
 const IDLE_MS = 10000;
+// Add ?debug=1 to the address to see, on screen, what the speech recognizer did (for iPad testing).
+const debugBox = /[?&]debug=1(&|$)/.test(globalThis.location?.search || "") ? createDebugBox() : null;
+let debugStartedAt = 0;
+
+function createDebugBox() {
+  const box = document.createElement("pre");
+  box.className = "debug-log";
+  box.style.cssText = "white-space:pre-wrap;font-size:12px;max-height:240px;overflow:auto;" +
+    "background:#f4f4f4;border-radius:8px;padding:8px;margin-top:8px;text-align:left";
+  box.textContent = `기록 보기 켜짐 · ${navigator.userAgent}\n`;
+  livePreview.after(box);
+  return box;
+}
+
+function debugLog(line) {
+  if (!debugBox) return;
+  const seconds = ((Date.now() - debugStartedAt) / 1000).toFixed(1);
+  debugBox.textContent += `${seconds}s ${line}\n`;
+  debugBox.scrollTop = debugBox.scrollHeight;
+}
 const IS_MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test(USER_AGENT) || navigator.maxTouchPoints > 1;
 const HISTORY_STORAGE_KEY = "malrang-speech-history-v1";
 const HISTORY_LIMIT = 40;
@@ -620,7 +640,12 @@ function startBrowserRecognition() {
   restartAfterStop = false;
 
   const Session = localSpeechSelected ? WhisperKoreanSession : KoreanRecognitionSession;
+  if (debugBox) {
+    debugStartedAt = Date.now();
+    debugBox.textContent += `--- 말 시작 (${localSpeechSelected ? "Whisper" : "브라우저"}, ${currentMode}) ---\n`;
+  }
   const session = new Session({
+    onDebug: debugBox ? debugLog : undefined,
     Recognition: SpeechRecognition,
     isIOS: IS_IOS,
     silenceMs: SILENCE_MS[currentMode],

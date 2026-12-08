@@ -6,7 +6,7 @@
 class KoreanRecognitionSession {
   constructor({
     Recognition, isIOS = false, silenceMs = 2000, idleMs = 10000, chainAfterSpeech = true,
-    onState, onPreview, onFinish
+    onState, onPreview, onFinish, onDebug
   }) {
     this.Recognition = Recognition;
     this.isIOS = isIOS;
@@ -16,6 +16,7 @@ class KoreanRecognitionSession {
     this.onState = onState;
     this.onPreview = onPreview;
     this.onFinish = onFinish;
+    this.onDebug = onDebug;
     this.results = [];
     this.committed = [];
     this.runs = 0;
@@ -32,9 +33,23 @@ class KoreanRecognitionSession {
     this.timers.set(name, setTimeout(callback, delay));
   }
 
+  log(...parts) {
+    if (this.onDebug) this.onDebug(parts.join(" "));
+  }
+
   start() {
     this.onState("starting");
     this.timer("limit", 60000, () => this.stop());
+    // iPad: a new request that starts while the last one is still closing hears nothing,
+    // so wait (briefly) until Safari has really let go of the microphone.
+    const closing = KoreanRecognitionSession.closing;
+    if (closing) {
+      this.log("wait-previous");
+      closing.then(() => {
+        if (!this.finished && !this.ending) this.startRun();
+      });
+      return;
+    }
     this.startRun();
   }
 
@@ -52,6 +67,10 @@ class KoreanRecognitionSession {
       this.activeStarted = false;
       this.results = [];
       this.timer("startup", 30000, () => this.finish("start-timeout"));
+      this.log("start", this.runs);
+
+      recognition.onaudiostart = () => this.log("audiostart");
+      recognition.onspeechstart = () => this.log("speechstart");
 
       recognition.onstart = () => {
         if (this.finished || recognition !== this.active) return;
@@ -78,6 +97,7 @@ class KoreanRecognitionSession {
           choices: Array.from(result, (choice) => this.normalize(choice.transcript)).filter(Boolean)
         }));
         const text = this.text();
+        this.log("result", this.results.map((result) => (result.final ? "✓" : "…") + result.choices[0]).join(" | "));
         this.onPreview(text);
         if (text && !this.ending) {
           // Every new word restarts the countdown; a long enough pause ends listening.
@@ -88,6 +108,7 @@ class KoreanRecognitionSession {
       };
       recognition.onerror = (event) => {
         if (this.finished || recognition !== this.active) return;
+        this.log("error", event.error);
         if (this.ending && event.error === "aborted") {
           this.finish();
         } else if (this.isIOS && !this.ending && ["no-speech", "aborted"].includes(event.error)) {
@@ -104,10 +125,12 @@ class KoreanRecognitionSession {
       };
       recognition.onend = () => {
         if (this.finished || recognition !== this.active) return;
+        this.log("end");
         this.endRun(recognition);
       };
       recognition.start();
     } catch (error) {
+      this.log("start-failed", error.name);
       if (this.runs > 1) {
         this.finish(this.text() ? "" : "no-speech");
         return;
@@ -119,6 +142,7 @@ class KoreanRecognitionSession {
 
   endRun(recognition) {
     recognition.onstart = recognition.onresult = recognition.onerror = recognition.onend = null;
+    recognition.onaudiostart = recognition.onspeechstart = null;
     this.active = null;
     clearTimeout(this.timers.get("startup"));
     const keepListening = this.isIOS && !this.ending &&
@@ -204,17 +228,42 @@ class KoreanRecognitionSession {
     }
   }
 
+  release(recognition) {
+    recognition.onstart = recognition.onresult = recognition.onaudiostart = recognition.onspeechstart = null;
+    if (!this.isIOS) {
+      recognition.onerror = recognition.onend = null;
+      try { recognition.abort(); } catch (error) { /* The engine may already have ended. */ }
+      return;
+    }
+    // iPad Safari: abort() on a live request can leave speech recognition deaf until the page
+    // is reloaded ("only the first try works"). Stop it gently and remember it until it ends.
+    let done;
+    const closing = new Promise((resolve) => { done = resolve; });
+    const settle = () => {
+      recognition.onerror = recognition.onend = null;
+      clearTimeout(fallback);
+      if (KoreanRecognitionSession.closing === closing) KoreanRecognitionSession.closing = null;
+      done();
+    };
+    const fallback = setTimeout(() => {
+      this.log("close-timeout");
+      try { recognition.abort(); } catch (error) { /* Already gone. */ }
+      settle();
+    }, 2000);
+    recognition.onerror = recognition.onend = settle;
+    KoreanRecognitionSession.closing = closing;
+    try { recognition.stop(); } catch (error) { settle(); }
+  }
+
   finish(error = "") {
     if (this.finished) return;
     this.finished = true;
     for (const timer of this.timers.values()) clearTimeout(timer);
     const active = this.active;
     this.active = null;
-    if (active) {
-      active.onstart = active.onresult = active.onerror = active.onend = active.onspeechstart = null;
-      try { active.abort(); } catch (error) { /* The engine may already have ended. */ }
-    }
+    if (active) this.release(active);
     const text = this.discarded ? "" : this.text();
+    this.log("finish", error || "ok", text);
     if (!error && this.noSpeech && !text && !this.discarded) error = "no-speech";
     this.onFinish({
       text,
@@ -226,5 +275,8 @@ class KoreanRecognitionSession {
     });
   }
 }
+
+// The request that is still closing (iPad), so the next "말 시작" can wait for it.
+KoreanRecognitionSession.closing = null;
 
 globalThis.KoreanRecognitionSession = KoreanRecognitionSession;

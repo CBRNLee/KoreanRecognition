@@ -47,7 +47,17 @@ function setup(mode = "sentence", startError = null, isIOS = false, options = {}
     now = until;
   }
   session.start();
-  return { session, runs, states, previews, finished, advance, timers };
+  function newSession() {
+    const next = new context.KoreanRecognitionSession({
+      Recognition, mode, isIOS, ...options,
+      onState: (state) => states.push(state),
+      onPreview: (text) => previews.push(text),
+      onFinish: (result) => finished.push(JSON.parse(JSON.stringify(result)))
+    });
+    next.start();
+    return next;
+  }
+  return { session, runs, states, previews, finished, advance, timers, newSession };
 }
 
 function result(text, isFinal = true, alternatives = []) {
@@ -341,7 +351,56 @@ test("iPad finishes right after the pause with the words heard, without waiting 
   assert.equal(t.finished.length, 1);
   assert.equal(t.finished[0].text, "오늘은 비가 와요");
   assert.equal(t.finished[0].provisional, false);
-  assert.equal(run.aborted, true);
+  // Stopped gently, never aborted: an aborted iPad request can leave Safari deaf afterwards.
+  assert.equal(run.stopped, true);
+  assert.equal(run.aborted, undefined);
+});
+
+test("iPad: the next tap waits until the last request has really closed", async () => {
+  const t = setup("word", null, true, { silenceMs: 1500 });
+  const first = t.runs[0];
+  first.onstart();
+  first.onresult({ results: [result("토끼", false)] });
+  t.advance(1500);
+  assert.equal(t.finished[0].text, "토끼");
+  const next = t.newSession();
+  await Promise.resolve();
+  assert.equal(t.runs.length, 1, "no new request while Safari is still closing the last one");
+  first.onend();
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(t.runs.length, 2);
+  t.runs[1].onstart();
+  t.runs[1].onresult({ results: [result("바나나", false)] });
+  t.advance(1500);
+  assert.equal(t.finished[1].text, "바나나");
+  assert.equal(next.finished, true);
+});
+
+test("iPad: a request that never closes is aborted after 2 seconds so the next tap still works", async () => {
+  const t = setup("word", null, true, { silenceMs: 1500 });
+  t.runs[0].onstart();
+  t.runs[0].onresult({ results: [result("토끼", false)] });
+  t.advance(1500);
+  t.newSession();
+  t.advance(2000);
+  assert.equal(t.runs[0].aborted, true);
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(t.runs.length, 2);
+});
+
+test("debug log lists what Safari did", () => {
+  const lines = [];
+  const t = setup("word", null, true, { onDebug: (line) => lines.push(line) });
+  t.runs[0].onstart();
+  t.runs[0].onresult({ results: [result("토끼", true)] });
+  t.session.stop();
+  t.runs[0].onend();
+  assert.ok(lines.includes("start 1"));
+  assert.ok(lines.includes("result ✓토끼"));
+  assert.ok(lines.includes("end"));
+  assert.ok(lines.some((line) => line.startsWith("finish ok")));
 });
 
 test("iPad: tapping stop after speaking shows the text within a moment", () => {

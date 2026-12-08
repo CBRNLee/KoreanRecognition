@@ -4,7 +4,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const vm = require("node:vm");
 
-function app() {
+function app({ search = "" } = {}) {
   class Element {
     constructor() {
       this.value = "";
@@ -12,7 +12,9 @@ function app() {
       this.attributes = {};
       this.listeners = {};
       this.classList = { toggle() {} };
+      this.style = {};
     }
+    after(node) { this.next = node; }
     set innerHTML(value) { this.html = value; this.children = []; }
     get innerHTML() { return this.html; }
     append(child) { this.children.push(child); }
@@ -62,6 +64,7 @@ function app() {
         removeItem: (key) => storage.delete(key)
       }
     },
+    location: { search },
     setTimeout, clearTimeout,
     crypto: { randomUUID: () => `test-${storage.size}-${runs.length}` }
   });
@@ -170,4 +173,38 @@ test("iPad sentence play joins two listening rounds into one history entry", () 
   assert.equal(t.history().length, 1);
   assert.equal(t.history()[0].text, "저는 토끼가 좋아요 바나나도 좋아요");
   assert.equal(t.elements.get("transcriptOutput").textContent, "저는 토끼가 좋아요 바나나도 좋아요");
+});
+
+test("iPad: the second tap works after the first word finished by itself", async () => {
+  const t = app();
+  const record = t.elements.get("recordButton");
+  t.modes[0].click();
+  record.click();
+  t.runs[0].onstart();
+  t.runs[0].onresult({ results: [Object.assign([{ transcript: "토끼" }], { isFinal: false })] });
+  await new Promise((resolve) => setTimeout(resolve, 1600));
+  assert.equal(t.history()[0].text, "토끼");
+  assert.equal(t.runs[0].stopped, true, "the finished request is stopped gently");
+  record.click();
+  assert.equal(t.runs.length, 1, "waits until Safari has closed the first request");
+  t.runs[0].onend();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(t.runs.length, 2);
+  t.runs[1].onstart();
+  t.runs[1].onresult({ results: [result("바나나")] });
+  record.click();
+  t.runs[1].onend();
+  assert.equal(t.history().length, 2);
+});
+
+test("?debug=1 shows what the recognizer did on screen", () => {
+  const t = app({ search: "?debug=1" });
+  const box = t.elements.get("livePreview").next;
+  assert.ok(box, "debug box is shown under the preview");
+  t.elements.get("recordButton").click();
+  t.runs[0].onstart();
+  t.runs[0].onresult({ results: [result("토끼")] });
+  assert.match(box.textContent, /말 시작/);
+  assert.match(box.textContent, /start 1/);
+  assert.match(box.textContent, /result ✓토끼/);
 });
