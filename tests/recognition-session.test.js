@@ -6,7 +6,7 @@ const path = require("node:path");
 
 const source = fs.readFileSync(path.join(__dirname, "../recognition-session.js"), "utf8");
 
-function setup(mode = "sentence", startError = null) {
+function setup(mode = "sentence", startError = null, isIOS = false) {
   const runs = [];
   const timers = new Map();
   let now = 0;
@@ -29,7 +29,7 @@ function setup(mode = "sentence", startError = null) {
   const previews = [];
   const finished = [];
   const session = new context.KoreanRecognitionSession({
-    Recognition, mode,
+    Recognition, mode, isIOS,
     onState: (state) => states.push(state),
     onPreview: (text) => previews.push(text),
     onFinish: (result) => finished.push(JSON.parse(JSON.stringify(result)))
@@ -77,19 +77,14 @@ test("cumulative results preserve the beginning and do not duplicate revised int
   assert.equal(t.finished[0].provisional, false);
 });
 
-test("a short Safari end reconnects and retains the previous part of the sentence", () => {
-  const t = setup();
+test("Safari ends a sentence once without starting another request outside a user gesture", () => {
+  const t = setup("sentence", null, true);
   const first = t.runs[0];
   first.onstart();
-  first.onresult({ results: [result("오늘은")] });
+  first.onresult({ results: [result("오늘은 비가 와요")] });
   first.onend();
-  assert.equal(t.finished.length, 0);
-  t.advance(350);
-  const second = t.runs[1];
-  second.onstart();
-  second.onresult({ results: [result("비가 와요")] });
-  t.session.stop();
-  second.onend();
+  t.advance(10000);
+  assert.equal(t.runs.length, 1);
   assert.equal(t.finished[0].text, "오늘은 비가 와요");
   assert.equal(t.finished.length, 1);
   assert.equal(t.timers.size, 0);
@@ -161,7 +156,7 @@ test("discard while stopping cancels delayed results and history output", () => 
   assert.equal(t.finished[0].discarded, true);
 });
 
-test("stopping between runs cancels the scheduled reconnect", () => {
+test("a normal engine end does not abort the completed request or restart it", () => {
   const t = setup();
   t.runs[0].onstart();
   t.runs[0].onend();
@@ -169,17 +164,47 @@ test("stopping between runs cancels the scheduled reconnect", () => {
   t.advance(10000);
   assert.equal(t.runs.length, 1);
   assert.equal(t.finished.length, 1);
+  assert.equal(t.runs[0].aborted, undefined);
 });
 
 test("stalled startup and missing stop events cannot leave the microphone button stuck", () => {
   const startup = setup();
-  startup.advance(12000);
+  startup.advance(30000);
   assert.equal(startup.finished[0].error, "start-timeout");
   const stop = setup();
   stop.runs[0].onstart();
-  stop.advance(8000 + 1800);
+  stop.session.stop();
+  stop.advance(3000);
   assert.equal(stop.finished.length, 1);
   assert.equal(stop.runs[0].aborted, true);
+});
+
+test("iPad uses one-shot final results and does not force-stop while waiting for speech", () => {
+  const t = setup("sentence", null, true);
+  const run = t.runs[0];
+  assert.equal(run.continuous, false);
+  assert.equal(run.interimResults, false);
+  assert.equal(run.maxAlternatives, 1);
+  t.advance(14000);
+  assert.equal(t.finished.length, 0);
+  run.onstart();
+  t.advance(10000);
+  assert.equal(run.stopped, undefined);
+  run.onresult({ results: [result("이제 말해요")] });
+  run.onend();
+  assert.equal(t.finished[0].text, "이제 말해요");
+});
+
+test("an iPad final result may arrive several seconds after the user taps stop", () => {
+  const t = setup("sentence", null, true);
+  const run = t.runs[0];
+  run.onstart();
+  t.session.stop();
+  t.advance(4000);
+  assert.equal(t.finished.length, 0);
+  run.onresult({ results: [result("마지막 말")] });
+  run.onend();
+  assert.equal(t.finished[0].text, "마지막 말");
 });
 
 test("only alternatives returned by the engine are offered, with full sentence context", () => {

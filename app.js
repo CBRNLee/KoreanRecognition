@@ -15,6 +15,11 @@ const historyEmptyState = document.getElementById("historyEmptyState");
 const clearHistoryButton = document.getElementById("clearHistoryButton");
 const recognitionChoices = document.getElementById("recognitionChoices");
 const recognitionChoiceList = document.getElementById("recognitionChoiceList");
+const dictationButton = document.getElementById("dictationButton");
+const dictationPanel = document.getElementById("dictationPanel");
+const dictationInput = document.getElementById("dictationInput");
+const saveDictationButton = document.getElementById("saveDictationButton");
+const closeDictationButton = document.getElementById("closeDictationButton");
 const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition || null;
 const USER_AGENT = navigator.userAgent || "";
 const IS_IOS =
@@ -157,7 +162,7 @@ function addSpeechHistoryEntry(text, source) {
     text: normalizedText,
     mode: currentMode,
     source,
-    sourceLabel: source === "ai" ? "AI 기록" : "기본 기록",
+    sourceLabel: source === "ai" ? "AI 기록" : source === "dictation" ? "받아쓰기 입력" : "기본 기록",
     createdAt: new Date().toISOString()
   };
 
@@ -277,10 +282,13 @@ function updateControlAvailability() {
   recognitionChoiceList.querySelectorAll("button").forEach((button) => {
     button.disabled = isRecording || blocked;
   });
+  dictationButton.disabled = isRecording || blocked;
+  dictationInput.disabled = isRecording || blocked;
+  saveDictationButton.disabled = isRecording || blocked || !normalizeTranscript(dictationInput.value);
 }
 
 function stopPlayback() {
-  if (window.speechSynthesis) {
+  if (window.speechSynthesis?.speaking || window.speechSynthesis?.pending) {
     window.speechSynthesis.cancel();
   }
 
@@ -591,14 +599,13 @@ function startBrowserRecognition() {
 
   const session = new KoreanRecognitionSession({
     Recognition: SpeechRecognition,
-    mode: currentMode,
+    isIOS: IS_IOS,
     onState(phase) {
       updateRecordingState(true);
       wave.classList.toggle("is-active", phase === "listening");
       const messages = {
         starting: "마이크를 준비하고 있어요. ‘지금 말해요’가 나오면 시작해요.",
-        listening: "지금 말해요! 마치면 ‘듣기 끝’을 눌러주세요.",
-        reconnecting: "잠깐, 마이크를 다시 연결하고 있어요. 적힌 말은 그대로 있어요.",
+        listening: "지금 말해요! 말을 마친 뒤 결과가 나올 때까지 잠깐 기다려주세요.",
         finishing: "마지막 말을 확인하고 있어요. 잠시만 기다려주세요."
       };
       statusText.textContent = messages[phase];
@@ -642,10 +649,11 @@ function startBrowserRecognition() {
       };
       statusText.textContent = error
         ? (errors[error] || "음성인식이 중단됐어요. ‘다시 듣기’를 눌러주세요.")
-        : text ? "말을 적었어요. 소리 버튼으로 다시 들어보세요." : "아직 들은 말이 없어요. 다시 말해볼까요?";
+        : text ? "말을 적었어요. 소리 버튼으로 다시 들어보세요." : "말을 듣기 전에 끊겼어요. 아래 ‘키보드 받아쓰기’로도 말할 수 있어요.";
       livePreview.textContent = error && text
         ? "끊기기 전까지 들은 말은 기록장에 보관했어요."
         : provisional && text ? "아직 확정되지 않은 말이 포함되어 있어요. 들은 내용이 맞는지 확인해주세요."
+        : !text && IS_IOS ? "‘키보드 받아쓰기’를 누르고 입력칸을 누른 뒤, 아이패드 키보드의 마이크를 눌러주세요."
         : modeCopy[currentMode].guide;
       updateControlAvailability();
     }
@@ -917,11 +925,26 @@ clearButton.addEventListener("click", clearTranscript);
 speakButton.addEventListener("click", speakTranscript);
 clearHistoryButton.addEventListener("click", clearSpeechHistory);
 
-document.addEventListener("visibilitychange", () => {
-  if (document.hidden && browserRecognition) {
-    restartAfterStop = false;
-    browserRecognition.stop();
-  }
+dictationButton.addEventListener("click", () => {
+  dictationPanel.hidden = false;
+  dictationInput.focus();
+});
+dictationInput.addEventListener("input", updateControlAvailability);
+closeDictationButton.addEventListener("click", () => {
+  dictationPanel.hidden = true;
+});
+saveDictationButton.addEventListener("click", () => {
+  const text = normalizeTranscript(dictationInput.value);
+  if (!text || isRecording || isTranscribing) return;
+  stopPlayback();
+  showRecognitionChoices("");
+  renderTranscript(text);
+  addSpeechHistoryEntry(text, "dictation");
+  dictationInput.value = "";
+  dictationPanel.hidden = true;
+  statusText.textContent = "받아쓴 말을 기록했어요. 소리 버튼으로 다시 들어보세요.";
+  livePreview.textContent = modeCopy[currentMode].guide;
+  updateControlAvailability();
 });
 
 setMode(currentMode);

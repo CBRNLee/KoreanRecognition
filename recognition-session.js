@@ -1,17 +1,15 @@
-// A session keeps results across short recognition runs, including Safari's early end events.
+// Keep one recognition request per tap; Safari may require a fresh user gesture to start again.
 class KoreanRecognitionSession {
-  constructor({ Recognition, mode, onState, onPreview, onFinish }) {
+  constructor({ Recognition, isIOS = false, onState, onPreview, onFinish }) {
     this.Recognition = Recognition;
-    this.mode = mode;
+    this.isIOS = isIOS;
     this.onState = onState;
     this.onPreview = onPreview;
     this.onFinish = onFinish;
-    this.completed = [];
     this.results = [];
     this.active = null;
     this.ending = false;
     this.finished = false;
-    this.restarts = 0;
     this.timers = new Map();
   }
 
@@ -32,12 +30,12 @@ class KoreanRecognitionSession {
     try {
       recognition = new this.Recognition();
       recognition.lang = "ko-KR";
-      recognition.continuous = this.mode === "sentence";
-      recognition.interimResults = true;
-      recognition.maxAlternatives = 5;
+      recognition.continuous = false;
+      recognition.interimResults = !this.isIOS;
+      recognition.maxAlternatives = this.isIOS ? 1 : 3;
       this.active = recognition;
       this.results = [];
-      this.timer("startup", 12000, () => this.finish("start-timeout"));
+      this.timer("startup", 30000, () => this.finish("start-timeout"));
 
       recognition.onstart = () => {
         if (this.finished || recognition !== this.active) return;
@@ -47,12 +45,6 @@ class KoreanRecognitionSession {
           return;
         }
         this.onState("listening");
-        this.waitForSpeech();
-      };
-      recognition.onspeechstart = () => {
-        if (!this.finished && !this.ending && recognition === this.active) {
-          this.waitForSpeech();
-        }
       };
       recognition.onresult = (event) => {
         if (this.finished || recognition !== this.active) return;
@@ -62,7 +54,6 @@ class KoreanRecognitionSession {
           choices: Array.from(result, (choice) => this.normalize(choice.transcript)).filter(Boolean)
         }));
         this.onPreview(this.text());
-        if (!this.ending) this.waitForSpeech();
       };
       recognition.onerror = (event) => {
         if (this.finished || recognition !== this.active) return;
@@ -78,15 +69,7 @@ class KoreanRecognitionSession {
         if (this.finished || recognition !== this.active) return;
         this.active = null;
         clearTimeout(this.timers.get("startup"));
-        this.completed.push(...this.results);
-        this.results = [];
-        if (this.ending || (this.mode === "word" && this.text()) || this.restarts >= 5) {
-          this.finish();
-          return;
-        }
-        this.restarts += 1;
-        this.onState("reconnecting");
-        this.timer("restart", 350, () => this.startRun());
+        this.finish();
       };
       recognition.start();
     } catch (error) {
@@ -95,16 +78,12 @@ class KoreanRecognitionSession {
     }
   }
 
-  waitForSpeech() {
-    this.timer("silence", this.mode === "sentence" ? 8000 : 6000, () => this.stop());
-  }
-
   normalize(text) {
     return String(text || "").replace(/\s+/g, " ").replace(/\s+([,.!?])/g, "$1").trim();
   }
 
   segments() {
-    return [...this.completed, ...this.results].filter((result) => result.choices.length);
+    return this.results.filter((result) => result.choices.length);
   }
 
   text() {
@@ -143,7 +122,7 @@ class KoreanRecognitionSession {
     }
     this.onState("finishing");
     // Wait for Safari's last result after stop(), but never leave the button stuck.
-    this.timer("stop", 1800, () => this.finish());
+    this.timer("stop", this.isIOS ? 8000 : 3000, () => this.finish());
     try {
       this.active.stop();
     } catch (error) {

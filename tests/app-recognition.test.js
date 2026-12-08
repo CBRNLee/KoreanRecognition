@@ -7,6 +7,7 @@ const vm = require("node:vm");
 function app() {
   class Element {
     constructor() {
+      this.value = "";
       this.children = [];
       this.attributes = {};
       this.listeners = {};
@@ -21,6 +22,7 @@ function app() {
     querySelector() { return this.label ||= new Element(); }
     querySelectorAll() { return this.children; }
     click() { this.listeners.click?.(); }
+    focus() { this.focused = true; }
   }
   const elements = new Map();
   const storage = new Map();
@@ -28,7 +30,7 @@ function app() {
   class Recognition {
     constructor() { runs.push(this); }
     start() {}
-    stop() {}
+    stop() { this.stopped = true; }
     abort() {}
   }
   const modes = ["word", "sentence"].map((mode) => {
@@ -121,4 +123,32 @@ test("clear while waiting for a final result does not restore or record discarde
   assert.equal(t.history().length, 0);
   assert.equal(t.elements.get("transcriptOutput").textContent, "여기에 들은 말이 나타나요.");
   assert.equal(t.elements.get("speakButton").disabled, true);
+});
+
+test("keyboard dictation can save and read back text without starting browser recognition", () => {
+  const t = app();
+  t.elements.get("dictationButton").click();
+  assert.equal(t.elements.get("dictationPanel").hidden, false);
+  assert.equal(t.elements.get("dictationInput").focused, true);
+  const input = t.elements.get("dictationInput");
+  input.value = "아이패드로 말했어요";
+  input.listeners.input();
+  assert.equal(t.elements.get("saveDictationButton").disabled, false);
+  t.elements.get("saveDictationButton").click();
+  assert.equal(t.runs.length, 0);
+  assert.equal(t.history()[0].text, "아이패드로 말했어요");
+  assert.equal(t.history()[0].source, "dictation");
+  assert.equal(t.elements.get("transcriptOutput").textContent, "아이패드로 말했어요");
+  assert.equal(t.elements.get("speakButton").disabled, false);
+  assert.equal(t.elements.get("dictationPanel").hidden, true);
+  assert.equal(input.value, "");
+});
+
+test("a visibility change during iPad startup does not cancel the pending microphone request", () => {
+  const t = app();
+  t.elements.get("recordButton").click();
+  t.document.hidden = true;
+  t.document.listeners.visibilitychange?.();
+  assert.equal(t.runs[0].stopped, undefined);
+  t.elements.get("clearButton").click();
 });

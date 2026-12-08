@@ -538,6 +538,42 @@ button:disabled {
   text-align: left;
 }
 
+.dictation-panel {
+  margin-top: 18px;
+  padding: 22px;
+  border: 1px solid var(--border);
+  border-radius: 24px;
+  background: #fffaf1;
+}
+
+.dictation-panel h3 {
+  margin-top: 0;
+}
+
+.dictation-panel p {
+  color: var(--ink-soft);
+  line-height: 1.7;
+}
+
+.dictation-panel textarea {
+  display: block;
+  width: 100%;
+  margin-top: 8px;
+  padding: 14px;
+  border: 2px solid var(--mint);
+  border-radius: 14px;
+  background: white;
+  font: inherit;
+  font-size: 1.2rem;
+  line-height: 1.6;
+  resize: vertical;
+}
+
+.dictation-panel textarea:focus-visible {
+  outline: 3px solid var(--sky);
+  outline-offset: 3px;
+}
+
 [hidden] {
   display: none !important;
 }

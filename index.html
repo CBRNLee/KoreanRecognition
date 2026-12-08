@@ -14,9 +14,9 @@
     />
     <link rel="manifest" href="./site.webmanifest" />
     <link rel="icon" href="./assets/bunny-mic.svg" type="image/svg+xml" />
-    <link rel="stylesheet" href="./styles.css?v=20261208" />
-    <script defer src="./recognition-session.js?v=20261208"></script>
-    <script defer src="./app.js?v=20261208"></script>
+    <link rel="stylesheet" href="./styles.css?v=20261208-2" />
+    <script defer src="./recognition-session.js?v=20261208-2"></script>
+    <script defer src="./app.js?v=20261208-2"></script>
   </head>
   <body>
     <div class="page-glow page-glow-left" aria-hidden="true"></div>
@@ -140,7 +140,20 @@
           <div class="control-row">
             <button class="ghost-button" id="retryButton" type="button">다시 듣기</button>
             <button class="ghost-button" id="clearButton" type="button">지우기</button>
+            <button class="ghost-button" id="dictationButton" type="button">키보드 받아쓰기</button>
           </div>
+
+          <section class="dictation-panel" id="dictationPanel" aria-labelledby="dictation-title" hidden>
+            <h3 id="dictation-title">아이패드 키보드로 말하기</h3>
+            <p id="dictationHelp">아래 입력칸을 누르고, 화면에 나온 한국어 키보드의 마이크를 눌러 말해주세요. 글자가 나오면 ‘기록하기’를 눌러요. 직접 글자를 입력해도 돼요.</p>
+            <label for="dictationInput">받아쓴 말</label>
+            <textarea id="dictationInput" lang="ko" rows="3" placeholder="입력칸을 누른 뒤 키보드의 마이크로 말해주세요." aria-describedby="dictationHelp dictationSettings"></textarea>
+            <p id="dictationSettings">키보드에 마이크가 없으면 아이패드 설정 → 일반 → 키보드 → 받아쓰기 활성화를 확인해주세요.</p>
+            <div class="control-row">
+              <button class="ghost-button" id="saveDictationButton" type="button" disabled>기록하기</button>
+              <button class="ghost-button" id="closeDictationButton" type="button">닫기</button>
+            </div>
+          </section>
 
           <section class="history-panel" aria-labelledby="history-title">
             <div class="history-header">
