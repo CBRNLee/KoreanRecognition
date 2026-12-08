@@ -183,7 +183,7 @@ test("iPad uses one-shot final results and does not force-stop while waiting for
   const t = setup("sentence", null, true);
   const run = t.runs[0];
   assert.equal(run.continuous, false);
-  assert.equal(run.interimResults, false);
+  assert.equal(run.interimResults, true);
   assert.equal(run.maxAlternatives, 1);
   t.advance(14000);
   assert.equal(t.finished.length, 0);

@@ -31,7 +31,7 @@ class KoreanRecognitionSession {
       recognition = new this.Recognition();
       recognition.lang = "ko-KR";
       recognition.continuous = false;
-      recognition.interimResults = !this.isIOS;
+      recognition.interimResults = true;
       recognition.maxAlternatives = this.isIOS ? 1 : 3;
       this.active = recognition;
       this.results = [];

@@ -26,6 +26,10 @@ const IS_IOS =
   /iPad|iPhone|iPod/.test(USER_AGENT) ||
   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const IS_ANDROID = /Android/i.test(USER_AGENT);
+const USE_LOCAL_SPEECH = IS_IOS && Boolean(navigator.mediaDevices?.getUserMedia &&
+  (window.AudioContext || window.webkitAudioContext) && window.WebAssembly);
+const engineChoice = document.getElementById("engineChoice");
+let localSpeechSelected = USE_LOCAL_SPEECH;
 const IS_MOBILE = /Android|iPhone|iPad|iPod|Mobile/i.test(USER_AGENT) || navigator.maxTouchPoints > 1;
 const HISTORY_STORAGE_KEY = "malrang-speech-history-v1";
 const HISTORY_LIMIT = 40;
@@ -244,6 +248,10 @@ function updateDeviceTip() {
     return;
   }
 
+  if (localSpeechSelected && !serverConfig.hasOpenAIKey) {
+    deviceTip.textContent = "처음 한 번 한국어 모델을 내려받아요(약 87MB). 듣는 동안 목소리는 이 기기에서 처리해요.";
+    return;
+  }
   if (!IS_MOBILE) {
     deviceTip.textContent = "컴퓨터와 휴대폰에서 모두 열 수 있어요. 휴대폰은 마이크 권한 허용이 먼저예요.";
     return;
@@ -271,7 +279,9 @@ function updateDeviceTip() {
 }
 
 function updateControlAvailability() {
-  const canRecord = serverConfig.hasOpenAIKey || Boolean(SpeechRecognition);
+  document.getElementById("engineLabel").hidden = !USE_LOCAL_SPEECH || !SpeechRecognition || serverConfig.hasOpenAIKey;
+  engineChoice.disabled = isRecording || isTranscribing;
+  const canRecord = serverConfig.hasOpenAIKey || USE_LOCAL_SPEECH || Boolean(SpeechRecognition);
   const canSpeak = serverConfig.hasOpenAIKey || Boolean(window.speechSynthesis);
   const blocked = isTranscribing;
 
@@ -474,6 +484,10 @@ async function loadServerConfig() {
       ? "AI 서버 없이도 기본 음성인식과 기록장 기능을 쓸 수 있어요."
       : "GitHub Pages에서는 AI 서버 없이 동작하므로 지원 브라우저가 필요해요.";
     updateDeviceTip();
+    if (USE_LOCAL_SPEECH) {
+      statusText.textContent = "말 시작을 누르고 마이크를 허용해주세요.";
+      livePreview.textContent = "말하는 동안 들린 글자가 여기에 나타나요.";
+    }
     updateControlAvailability();
     return;
   }
@@ -580,7 +594,7 @@ async function startRecording() {
 }
 
 function startBrowserRecognition() {
-  if (!SpeechRecognition) {
+  if (!USE_LOCAL_SPEECH && !SpeechRecognition) {
     statusText.textContent = "이 브라우저는 기본 음성인식을 지원하지 않아요. Chrome이나 Edge를 추천해요.";
     livePreview.textContent = "또는 `.env`에 OPENAI_API_KEY를 넣고 AI 모드로 실행해주세요.";
     return;
@@ -597,13 +611,15 @@ function startBrowserRecognition() {
   discardOnStop = false;
   restartAfterStop = false;
 
-  const session = new KoreanRecognitionSession({
+  const Session = localSpeechSelected ? LocalKoreanSession : KoreanRecognitionSession;
+  const session = new Session({
     Recognition: SpeechRecognition,
     isIOS: IS_IOS,
     onState(phase) {
       updateRecordingState(true);
       wave.classList.toggle("is-active", phase === "listening");
       const messages = {
+        loadingModel: "지금 말해요! 소리를 받고 있어요. 처음에는 한국어 모델을 준비한 뒤 글자가 나와요.",
         starting: "마이크를 준비하고 있어요. ‘지금 말해요’가 나오면 시작해요.",
         listening: "지금 말해요! 말을 마친 뒤 결과가 나올 때까지 잠깐 기다려주세요.",
         finishing: "마지막 말을 확인하고 있어요. 잠시만 기다려주세요."
@@ -637,6 +653,8 @@ function startBrowserRecognition() {
         showRecognitionChoices(text, alternatives, historyId);
       }
       const errors = {
+        "model-load": "한국어 모델을 열지 못했어요. Wi-Fi 연결을 확인하고 다시 눌러주세요.",
+        decoder: "기기에서 음성을 처리하다 멈췄어요. 새로고침한 뒤 다시 눌러주세요.",
         "no-speech": "아직 말이 들리지 않았어요. ‘다시 듣기’를 누르고 준비 표시 뒤에 말해주세요.",
         "audio-capture": "마이크를 쓸 수 없어요. 다른 앱의 녹음을 멈추고 다시 시도해주세요.",
         "not-allowed": "마이크 또는 음성인식 권한이 꺼져 있어요. Safari의 이 웹사이트 설정에서 허용해주세요.",
@@ -661,6 +679,19 @@ function startBrowserRecognition() {
   browserRecognition = session;
   session.start();
 }
+
+engineChoice.addEventListener("change", () => {
+  localSpeechSelected = USE_LOCAL_SPEECH && engineChoice.value === "local";
+  updateDeviceTip();
+  statusText.textContent = modeCopy[currentMode].readyStatus;
+});
+
+window.addEventListener?.("pagehide", () => {
+  if (browserRecognition) {
+    restartAfterStop = false;
+    browserRecognition.stop({ discard: true });
+  }
+});
 
 function stopRecording({ discard = false, restart = false } = {}) {
   discardOnStop = discard;
